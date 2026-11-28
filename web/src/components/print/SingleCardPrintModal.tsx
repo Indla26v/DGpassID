@@ -13,6 +13,7 @@ import { printSingleBadge } from '@/lib/print-helper';
 import { cleanMobileNumber, cleanAadhaarNumber, isValidPhotoUrl } from '@/lib/identity-validation';
 import { canPrintPassStatus, policePrintBlocker } from '@/core/domain/police-print';
 import { PASS_VALID_TO_LABEL } from '@/core/domain/pass-validity';
+import { projectDateLabel } from '@/core/domain/scheme';
 import {
   X,
   Printer,
@@ -642,7 +643,7 @@ function SingleCardPrintContent({
                 </div>
 
                 <div className="w-full text-center mt-3 text-[11px] font-black text-slate-600 bg-white/90 border border-slate-200/90 py-1.5 px-4 rounded-full shadow-2xs">
-                  Valid from print date through {PASS_VALID_TO_LABEL}
+                  Valid from print date through {(activePass.pass_type === 'POLICE_FORCE' && activePass.valid_to) ? projectDateLabel(activePass.valid_to) : PASS_VALID_TO_LABEL}
                 </div>
 
                 {loadingDetails && (

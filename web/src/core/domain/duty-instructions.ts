@@ -2,7 +2,7 @@
  * Duty instructions the SP sends to zone / sector logins: a heading line, a table of report
  * entities (date, time, place) and a closing line. No path aliases (loaded directly by the tests).
  */
-import { POLICE_BANDOBUSHT_ZONES } from './police-zones';
+import { policeZones } from './police-zones';
 import { scopeCovers, type PolicePrintScope } from './police-print-scope';
 
 export interface InstructionEntry {
@@ -191,7 +191,7 @@ export function parseInstructionTargets(value: unknown): InstructionTarget[] | n
   for (const item of value) {
     if (!item || typeof item !== 'object') return null;
     const raw = item as Record<string, unknown>;
-    const zone = POLICE_BANDOBUSHT_ZONES.find(candidate => candidate.name === raw.zone);
+    const zone = policeZones().find(candidate => candidate.name === raw.zone);
     if (!zone) return null;
     const sectorNumber = raw.sector === null || raw.sector === undefined || raw.sector === '' ? null : String(raw.sector);
     const sector = sectorNumber === null ? null : zone.sectors.find(candidate => candidate.number === sectorNumber);
@@ -234,7 +234,7 @@ export function describeTargets(targets: InstructionTarget[]): string {
     byZone.set(target.zone, sectors);
   }
   return [...byZone.entries()].map(([zoneName, sectors]) => {
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName);
+    const zone = policeZones().find(item => item.name === zoneName);
     const label = zone ? `Zone ${zone.number}: ${zone.name}` : zoneName;
     if (sectors.has(null)) return `${label} (all sectors)`;
     return `${label} · ${[...sectors.entries()].map(([sector, subs]) => (subs.length ? `${sector} (${subs.join(', ')})` : sector)).join(', ')}`;

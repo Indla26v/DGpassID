@@ -21,7 +21,9 @@ function load(relative, name) {
     .replace(/from '\.\/([\w-]+)'/g, "from './$1.mjs'"));
   return file;
 }
-fs.copyFileSync(path.join(web, 'src/core/domain/bandobast-points.json'), path.join(out, 'bandobast-points.json'));
+// The scheme now comes from the project; these tests use project 1's (61st DGPs/IGPs Conference), saved as a fixture.
+const scheme = await import(pathToFileURL(load('src/core/domain/scheme.ts', 'scheme.mjs')));
+scheme.setClientScheme(JSON.parse(fs.readFileSync(path.join(web, 'scripts/fixtures/project-1-scheme.json'), 'utf8')));
 const selection = await import(pathToFileURL(load('src/modules/deployment/selection.ts', 'selection.mjs')));
 const ranks = await import(pathToFileURL(load('src/core/domain/ranks.ts', 'ranks.mjs')));
 const age = await import(pathToFileURL(load('src/lib/officer-age.ts', 'officer-age.mjs')));
@@ -171,45 +173,47 @@ test('duty parser: unknown zone imports without duty, with a warning', () => {
   assert.ok(r.dutyWarning);
 });
 
-test('seeded points: codes are unique and every entry maps to a scheme sector', () => {
-  const points = zones.allDutyPoints();
-  assert.ok(points.length > 1000, `expected 1000+ points, got ${points.length}`);
-  assert.equal(new Set(points.map(p => p.code)).size, points.length);
-  const json = JSON.parse(fs.readFileSync(path.join(web, 'src/core/domain/bandobast-points.json'), 'utf8'));
-  assert.equal(points.length, json.points.reduce((s, e) => s + e.points.length, 0));
-  for (const entry of json.points) {
-    if (entry.subSector) {
-      const zone = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === entry.zone);
-      const sector = zone.sectors.find(s => s.number === entry.sector);
-      assert.ok(sector.subSectors.includes(entry.subSector), `${entry.zone} ${entry.sector} missing sub-sector ${entry.subSector}`);
-    }
-  }
+test('auto-select keeps officers ticked by hand and counts them in the number', () => {
+  const pool = Array.from({ length: 30 }, (_, i) => ({ id: `ci${i}`, rank: 'CI', age: 30 + i }));
+  const kept = selection.selectOfficers(pool, 'CI', 11, 45, random, ['ci7']);
+  assert.equal(kept.selectedIds.length, 11);
+  assert.ok(kept.selectedIds.includes('ci7'));
+  // More ticked than asked for: all are kept, none added.
+  const many = selection.selectOfficers(pool, 'CI', 2, 45, random, ['ci1', 'ci2', 'ci3']);
+  assert.deepEqual([...many.selectedIds].sort(), ['ci1', 'ci2', 'ci3']);
+  // ASI/HC mix: the ticked officer is kept and the total stays at the number asked for.
+  const asi = Array.from({ length: 80 }, (_, i) => ({ id: `a${i}`, rank: ['ASI', 'WASI', 'HC', 'WHC'][i % 4], age: 25 + (i % 40) }));
+  const mixed = selection.selectOfficers(asi, ranks.ASI_HC_GROUP, 20, 45, random, ['a3', 'a10']);
+  assert.equal(mixed.selectedIds.length, 20);
+  assert.ok(mixed.selectedIds.includes('a3') && mixed.selectedIds.includes('a10'));
+  assert.equal(new Set(mixed.selectedIds).size, 20);
 });
 
-test('scheme requirements match the PDF zone and grand totals', () => {
-  const zoneTotal = id => Object.entries(req.SCHEME_REQUIREMENTS)
-    .filter(([key]) => key.startsWith(id + '|') && key.split('|').length === 2)
-    .reduce((sum, [, r]) => sum + req.requirementTotal(r), 0);
-  const expected = { 'ZONE-1': 178, 'ZONE-2': 731, 'ZONE-3': 882, 'ZONE-4': 435, 'ZONE-5': 432, 'ZONE-6': 571, 'ZONE-7': 487, 'ZONE-8': 1567 };
-  for (const [id, total] of Object.entries(expected)) assert.equal(zoneTotal(id), total, id);
-  // Column totals from the PDF summary (zones 1–7) and the zone 8 abstract.
-  const column = (col, ids) => Object.entries(req.SCHEME_REQUIREMENTS)
-    .filter(([key]) => ids.includes(key.split('|')[0]) && key.split('|').length === 2)
-    .reduce((sum, [, r]) => sum + (r[col] ?? 0), 0);
-  const z17 = ['ZONE-1', 'ZONE-2', 'ZONE-3', 'ZONE-4', 'ZONE-5', 'ZONE-6', 'ZONE-7'];
-  assert.deepEqual(['SP', 'Addl. SP', 'DSP', 'CI', 'SI', 'ASI/HC', 'PC', 'WPC', 'HG'].map(c => column(c, z17)),
-    [7, 17, 62, 207, 414, 710, 2201, 54, 44]);
-  // Sub-sectors add up to their sector.
-  for (const prefix of ['ZONE-2|Sector 1', 'ZONE-3|Sector 1']) {
-    const subs = Object.entries(req.SCHEME_REQUIREMENTS).filter(([key]) => key.startsWith(prefix + '|'));
-    assert.equal(subs.reduce((sum, [, r]) => sum + req.requirementTotal(r), 0), req.requirementTotal(req.SCHEME_REQUIREMENTS[prefix]), prefix);
+test('scheme points: codes are unique and every point sits in a scheme sector / sub-sector', () => {
+  const points = zones.allDutyPoints();
+  assert.equal(points.length, 736);
+  assert.equal(new Set(points.map(p => p.code)).size, points.length);
+  for (const point of points) {
+    const zone = zones.policeZones().find(z => z.name === point.zone);
+    const sector = zone?.sectors.find(s => s.number === point.sectorNumber);
+    assert.ok(sector, `${point.code} has no sector`);
+    if (point.subSector) assert.ok(sector.subSectors?.includes(point.subSector), `${point.code} sub-sector ${point.subSector}`);
   }
-  // Every key points at a real zone / sector / sub-sector.
-  for (const key of Object.keys(req.SCHEME_REQUIREMENTS)) {
-    const [id, sectorNumber, sub] = key.split('|');
-    const sector = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === id)?.sectors.find(s => s.number === sectorNumber);
-    assert.ok(sector, key);
-    if (sub) assert.ok(sector.subSectors?.includes(sub), key);
+  assert.equal(zones.findDutyPoint('Z2-S1-A-01')?.name, 'IISER main gate (west gate)');
+});
+
+test('scheme requirements: project 1 zone totals, sub-sectors add up, keys point at real places', () => {
+  const zoneTotal = number => zones.policeZones().find(z => z.number === number).sectors
+    .reduce((sum, s) => sum + req.requirementTotal(req.schemeRequirement(zones.policeZones().find(z => z.number === number).name, s.number) ?? {}), 0);
+  const expected = { 1: 175, 2: 476, 3: 441, 4: 357, 5: 143, 6: 506, 7: 460, 8: 2824 };
+  for (const [number, total] of Object.entries(expected)) assert.equal(zoneTotal(Number(number)), total, `zone ${number}`);
+  for (const zone of zones.policeZones()) {
+    for (const sector of zone.sectors) {
+      const subs = (sector.subSectors ?? []).map(sub => req.schemeRequirement(zone.name, sector.number, sub)).filter(Boolean);
+      if (subs.length === (sector.subSectors ?? []).length && subs.length > 1) {
+        assert.equal(subs.reduce((sum, r) => sum + req.requirementTotal(r), 0), req.requirementTotal(req.schemeRequirement(zone.name, sector.number)), `${zone.name} ${sector.number}`);
+      }
+    }
   }
   assert.equal(req.schemeRequirement('International Airport, Renigunta', 'Sector 1').DSP, 4);
   assert.equal(req.schemeColumnOf('WHC'), 'ASI/HC');
@@ -242,43 +246,52 @@ test('rank seniority orders senior ranks first, unknown last', () => {
   assert.equal(ranks.rankSeniority('ASP'), ranks.rankSeniority('Addl. SP'));
 });
 
-test('sector-wise blocks: scheme order, zone / sector / sub-sector headings (no points), serial reset', () => {
-  const zone1 = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === 'ZONE-1');
-  const zone2 = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === 'ZONE-2');
+test('sector-wise blocks: zone / sector / sub-sector / duty point headings in scheme order, serial reset', () => {
+  const zone1 = zones.policeZones().find(z => z.id === 'ZONE-1');
+  const zone2 = zones.policeZones().find(z => z.id === 'ZONE-2');
   const sector2 = zone2.sectors.find(s => s.subSectors?.length);
-  const sub = sector2.subSectors[0];
-  const subPoints = zones.dutyPointsFor(zone2.name, sector2.number, sub);
+  const [subA, subB] = sector2.subSectors;
+  const pointsA = zones.dutyPointsFor(zone2.name, sector2.number, subA);
+  const pointsB = zones.dutyPointsFor(zone2.name, sector2.number, subB);
   const z1Point = zones.dutyPointsFor(zone1.name, zone1.sectors[0].number, null)[0];
-  assert.ok(subPoints.length >= 2 && z1Point);
+  assert.ok(pointsA.length >= 2 && pointsB.length && z1Point);
   const base = { police_id_number: '1', police_station: 'PS', mobile_number: '9000000000', district: 'Tirupati', police_custom_sector: null };
   const at = (zone, sector, sectorName, point) => ({
     police_zone: zone.name, police_sector_number: sector.number, police_sector_name: sectorName,
     police_point_code: point?.code ?? null, police_point_name: point?.name ?? null,
   });
   const officers = [
-    { ...base, full_name: 'Z PC', rank: 'PC', ...at(zone2, sector2, sub, subPoints[1]) },
-    { ...base, full_name: 'A SI', rank: 'SI', ...at(zone2, sector2, sub, subPoints[1]) },
-    { ...base, full_name: 'B HC', rank: 'HC', ...at(zone2, sector2, sub, null) },
+    { ...base, full_name: 'Z PC', rank: 'PC', ...at(zone2, sector2, subA, pointsA[1]) },
+    { ...base, full_name: 'A SI', rank: 'SI', ...at(zone2, sector2, subA, pointsA[1]) },
+    { ...base, full_name: 'F HC', rank: 'HC', ...at(zone2, sector2, subA, pointsA[0]) },
+    { ...base, full_name: 'B HC', rank: 'HC', ...at(zone2, sector2, subA, null) },
+    { ...base, full_name: 'G PC', rank: 'PC', ...at(zone2, sector2, subB, pointsB[0]) },
     { ...base, full_name: 'E HC', rank: 'HC', ...at(zone2, sector2, sector2.name, null) },
     { ...base, full_name: 'C PC', rank: 'PC', police_zone: null, police_sector_number: null, police_sector_name: null, police_point_code: null, police_point_name: null },
     { ...base, full_name: 'D DSP', rank: 'DSP', ...at(zone1, zone1.sectors[0], zone1.sectors[0].name, z1Point) },
   ];
   const blocks = sheet.buildSectorWiseBlocks(officers);
-  // Officers on a point and without one share the sub-sector block; no point lines.
-  assert.equal(blocks.length, 4);
-  assert.deepEqual(blocks[0].heading, [`Zone ${zone1.number}: ${zone1.name} | ${zone1.sectors[0].number}: ${zone1.sectors[0].name}`]);
-  assert.deepEqual(blocks[1].heading, [`Zone ${zone2.number}: ${zone2.name} | ${sector2.number}: ${sector2.name}`]);
-  assert.deepEqual(blocks[1].rows.map(r => [r[0], r[3]]), [['1', 'E HC']]);
-  assert.deepEqual(blocks[2].heading, [`Zone ${zone2.number}: ${zone2.name} | ${sector2.number}: ${sector2.name}`, `Sub-sector: ${sub}`]);
-  assert.deepEqual(blocks[2].rows.map(r => [r[0], r[1], r[3]]), [['1', 'SI', 'A SI'], ['2', 'HC', 'B HC'], ['3', 'PC', 'Z PC']]);
-  assert.deepEqual(blocks[3].heading, [sheet.NOT_ALLOTTED]);
-  assert.ok(blocks.every(block => block.heading.every(line => !line.startsWith('Point'))));
+  const z2 = `Zone ${zone2.number}: ${zone2.name}`;
+  const s2 = `${sector2.number}: ${sector2.name}`;
+  assert.deepEqual(blocks.map(block => block.heading), [
+    [`Zone ${zone1.number}: ${zone1.name}`, `${zone1.sectors[0].number}: ${zone1.sectors[0].name}`, `Duty point: ${z1Point.name}`],
+    // Officers posted to the sector itself (nobody there is on a point, so no duty point line).
+    [z2, s2],
+    // Sub-sector A: its points in scheme order, then those not on a point yet.
+    [z2, `${s2} | Sub-sector: ${subA}`, `Duty point: ${pointsA[0].name}`],
+    [z2, `${s2} | Sub-sector: ${subA}`, `Duty point: ${pointsA[1].name}`],
+    [z2, `${s2} | Sub-sector: ${subA}`, 'Duty point: not yet assigned'],
+    [z2, `${s2} | Sub-sector: ${subB}`, `Duty point: ${pointsB[0].name}`],
+    [sheet.NOT_ALLOTTED],
+  ]);
+  // Numbered from 1 in each block, senior ranks first.
+  assert.deepEqual(blocks[3].rows.map(r => [r[0], r[1], r[3]]), [['1', 'SI', 'A SI'], ['2', 'PC', 'Z PC']]);
   assert.equal(blocks[0].rows[0].length, sheet.SECTOR_WISE_COLUMNS.length);
   assert.deepEqual(blocks[0].rows[0].slice(4), ['PS', '9000000000', 'Tirupati']);
 });
 
 test('duty instruction validation: cleans rows, checks dates, times and targets', () => {
-  const zone2 = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === 'ZONE-2');
+  const zone2 = zones.policeZones().find(z => z.id === 'ZONE-2');
   const ok = instr.validateInstruction({
     title: '  Phase-I  ', heading: instr.DEFAULT_HEADING, closing: instr.DEFAULT_CLOSING,
     entries: [
@@ -297,7 +310,8 @@ test('duty instruction validation: cleans rows, checks dates, times and targets'
   ]);
   assert.equal(instr.formatEntryCell('place', { entity: 'x', date: '', time: '', place: 'NaN' }), '-');
   const base = { title: 'T', entries: [{ entity: 'Briefing', date: '', time: '', place: '' }], targets: [{ zone: zone2.name, sector: null }] };
-  assert.ok('error' in instr.validateInstruction({ ...base, title: ' ' }));
+  // The title is optional (a blank one is filled in from the places it is for).
+  assert.ok('value' in instr.validateInstruction({ ...base, title: ' ' }));
   assert.ok('error' in instr.validateInstruction({ ...base, entries: [] }));
   assert.ok('error' in instr.validateInstruction({ ...base, entries: [{ entity: 'B', date: '2026-02-30', time: '', place: '' }] }));
   assert.ok('error' in instr.validateInstruction({ ...base, entries: [{ entity: 'B', date: '', time: '24:00', place: '' }] }));
@@ -310,7 +324,7 @@ test('duty instruction validation: cleans rows, checks dates, times and targets'
 });
 
 test('duty instruction visibility follows zone / sector scope', () => {
-  const [a, b] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a, b] = zones.policeZones();
   const whole = [{ zone: a.name, sector: null }];
   const sector1 = [{ zone: a.name, sector: a.sectors[0].number }];
   assert.equal(instr.instructionVisibleTo(whole, [{ zone: a.name, sector: 'Sector 7' }]), true);
@@ -322,7 +336,7 @@ test('duty instruction visibility follows zone / sector scope', () => {
 });
 
 test('duty instruction keeps passport details and checks the duty period', () => {
-  const zone2 = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === 'ZONE-2');
+  const zone2 = zones.policeZones().find(z => z.id === 'ZONE-2');
   const base = { title: 'T', entries: [{ entity: 'Briefing', date: '', time: '', place: '' }], targets: [{ zone: zone2.name, sector: null }] };
   const ok = instr.validateInstruction({ ...base, duty_from: '2026-07-18', duty_to: '2026-07-19', duty_hours: ' 5:00 PM -  11:00 AM ',
     security_plan: 'Bandobast scheme', place_of_duty: 'Tirumala', signatory: 'L Subbarayudu\nSP', batch: '  Batch   II ' });
@@ -337,16 +351,17 @@ test('duty instruction keeps passport details and checks the duty period', () =>
 
 test('duty passport period line leaves out blank parts', () => {
   const line = details => passport.passportPeriodLine({ duty_from: null, duty_to: null, duty_hours: null, security_plan: null, place_of_duty: null, ...details });
-  assert.equal(line({ duty_from: '2026-07-18', duty_to: '2026-07-19', duty_hours: '5:00 PM - 11:00 AM' }), 'FROM 18-07-2026 (5:00 PM - 11:00 AM) - TO 19-07-2026');
+  // Duty hours are no longer printed on the passport.
+  assert.equal(line({ duty_from: '2026-07-18', duty_to: '2026-07-19', duty_hours: '5:00 PM - 11:00 AM' }), 'FROM 18-07-2026 - TO 19-07-2026');
   assert.equal(line({ duty_from: '2026-07-18', duty_to: '2026-07-18' }), 'ON 18-07-2026');
-  assert.equal(line({ duty_from: '2026-07-18', duty_hours: '06:00 - 14:00' }), 'ON 18-07-2026 (06:00 - 14:00)');
+  assert.equal(line({ duty_from: '2026-07-18', duty_hours: '06:00 - 14:00' }), 'ON 18-07-2026');
   assert.equal(line({ duty_to: '2026-07-19' }), 'TO 19-07-2026');
   assert.equal(line({}), '');
 });
 
 test('duty passport fields follow the posting (sector, sub-sector, point)', () => {
   const point = zones.allDutyPoints().find(item => item.subSector);
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.name === point.zone);
+  const zone = zones.policeZones().find(item => item.name === point.zone);
   const sector = zone.sectors.find(item => item.number === point.sectorNumber);
   const officer = { id: 'x', full_name: 'A. Officer', rank: 'wasi', police_id_number: '42', police_zone: zone.name,
     police_sector_number: sector.number, police_sector_name: point.subSector, police_point_code: point.code, police_point_name: null, qr_payload: null };
@@ -355,19 +370,17 @@ test('duty passport fields follow the posting (sector, sub-sector, point)', () =
   assert.equal(rows['Component'], `Zone ${zone.number}: ${zone.name}`);
   assert.equal(rows['Sector Name'], `${sector.number} - ${sector.name}`);
   assert.equal(rows['Deployment Point'], `${point.subSector} - ${point.name}`);
-  assert.equal(rows['Batch'], 'Batch I');
   assert.equal(rows['Rank'], ranks.normalizeRank('wasi'));
-  assert.equal(rows['Place of Duty'], 'Tirupati');
   const sectorOnly = Object.fromEntries(passport.passportFields({ ...officer, police_sector_name: sector.name, police_point_code: null }, details));
   assert.deepEqual(passport.passportFields(officer, details).map(([label]) => label),
-    ['Name of the officer', 'Rank', 'Gen Number', 'Place of Duty', 'Component', 'Sector Name', 'Deployment Point', 'Batch']);
+    ['Name of the officer', 'Rank', 'Gen Number', 'Component', 'Sector Name', 'Deployment Point']);
   assert.equal(Object.fromEntries(passport.passportFields({ ...officer, police_point_code: null }, details))['Deployment Point'], point.subSector);
   assert.equal(sectorOnly['Deployment Point'], `${sector.number} (sector duty)`);
   assert.equal(Object.fromEntries(passport.passportFields({ ...officer, police_id_number: null }, { ...details, place_of_duty: null }))['Gen Number'], '-');
 });
 
 test('duty passport footer names the sector and zone logins', () => {
-  const [a, b] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a, b] = zones.policeZones();
   const s1 = a.sectors[0].number;
   const accounts = [
     { name: 'Sector officer', scope: [{ zone: a.name, sector: s1 }] },
@@ -381,7 +394,7 @@ test('duty passport footer names the sector and zone logins', () => {
 });
 
 test('duty passport areas: instruction targets within the login scope', () => {
-  const [a, b] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a, b] = zones.policeZones();
   const whole = [{ zone: a.name, sector: null }, { zone: b.name, sector: null }];
   assert.deepEqual(passport.intersectScopes(whole, 'ALL'), whole);
   assert.deepEqual(passport.intersectScopes(whole, [{ zone: a.name, sector: 'Sector 1' }]), [{ zone: a.name, sector: 'Sector 1' }]);
@@ -397,7 +410,7 @@ test('scan token comes from the duty ID card QR payload', () => {
 });
 
 test('zone logins may send instructions only inside their own area', () => {
-  const [a, b] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a, b] = zones.policeZones();
   const sectorLogin = [{ zone: a.name, sector: 'Sector 1' }];
   const zoneLogin = [{ zone: a.name, sector: null }];
   assert.equal(instr.targetsWithinScope([{ zone: a.name, sector: 'Sector 1' }], sectorLogin), true);
@@ -409,7 +422,7 @@ test('zone logins may send instructions only inside their own area', () => {
 });
 
 test('allotted incharges print before login names on the passport', () => {
-  const [a] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a] = zones.policeZones();
   const s1 = a.sectors[0].number;
   const accounts = [{ name: 'Sector login', scope: [{ zone: a.name, sector: s1 }] }, { name: 'Zone login', scope: [{ zone: a.name, sector: null }] }];
   const allotments = [
@@ -424,7 +437,7 @@ test('allotted incharges print before login names on the passport', () => {
 });
 
 test('instructions can target sub-sectors', () => {
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
+  const zone = zones.policeZones().find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
   const sector = zone.sectors.find(item => item.subSectors?.length > 1);
   const [subA, subB] = sector.subSectors;
   const parsed = instr.parseInstructionTargets([
@@ -453,7 +466,7 @@ test('instructions can target sub-sectors', () => {
 });
 
 test('passport footer: senior-most officer is Sector Incharge, then the next ranks down to SI', () => {
-  const [a] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a] = zones.policeZones();
   const s1 = a.sectors[0].number;
   const at = (id, rank, full_name, mobile_number = '90000 0000' + id) => ({ id, zone: a.name, sector: s1, rank, full_name, mobile_number });
   const officers = [
@@ -483,7 +496,7 @@ test('passport footer: senior-most officer is Sector Incharge, then the next ran
 });
 
 test('passport footer: Sub-sector Incharge for officers posted in a sub-sector', () => {
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
+  const zone = zones.policeZones().find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
   const sector = zone.sectors.find(item => item.subSectors?.length > 1);
   const [subA, subB] = sector.subSectors;
   const at = (id, rank, full_name, sector_name) => ({ id, zone: zone.name, sector: sector.number, sector_name, rank, full_name, mobile_number: `90000${id}` });
@@ -510,7 +523,7 @@ test('passport footer: Sub-sector Incharge for officers posted in a sub-sector',
 });
 
 test('SP allots up to 3 officers per sub-sector, printed in order', () => {
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.sectors.some(sector => sector.subSectors?.length));
+  const zone = zones.policeZones().find(item => item.sectors.some(sector => sector.subSectors?.length));
   const sector = zone.sectors.find(item => item.subSectors?.length);
   const sub = sector.subSectors[0];
   const at = (id, rank, full_name) => ({ id, zone: zone.name, sector: sector.number, sector_name: sub, rank, full_name, mobile_number: `80000${id}` });
@@ -531,7 +544,7 @@ test('SP allots up to 3 officers per sub-sector, printed in order', () => {
 });
 
 test('passport footer: a second officer of the Sector Incharge rank is not listed below', () => {
-  const [a] = zones.POLICE_BANDOBUSHT_ZONES;
+  const [a] = zones.policeZones();
   const s1 = a.sectors[0].number;
   const at = (id, rank, full_name) => ({ id, zone: a.name, sector: s1, rank, full_name, mobile_number: null });
   const officers = [at('1', 'Addl. SP', 'I. Rama Krishna'), at('2', 'Addl. SP', 'K. Ravimanohara'), at('3', 'DSP', 'B. Sreenivasulu'),
@@ -542,7 +555,7 @@ test('passport footer: a second officer of the Sector Incharge rank is not liste
 });
 
 test('sub-sector logins: area parsing and coverage', () => {
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
+  const zone = zones.policeZones().find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
   const sector = zone.sectors.find(item => item.subSectors?.length > 1);
   const [subA, subB] = sector.subSectors;
   const sub = [{ zone: zone.name, sector: sector.number, subSector: subA }];
@@ -562,7 +575,7 @@ test('sub-sector logins: area parsing and coverage', () => {
 });
 
 test('sub-sector logins: instructions and passports stay inside their sub-sector', () => {
-  const zone = zones.POLICE_BANDOBUSHT_ZONES.find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
+  const zone = zones.policeZones().find(item => item.sectors.some(sector => sector.subSectors?.length > 1));
   const sector = zone.sectors.find(item => item.subSectors?.length > 1);
   const [subA, subB] = sector.subSectors;
   const login = [{ zone: zone.name, sector: sector.number, subSector: subA }];
@@ -581,7 +594,7 @@ test('sub-sector logins: instructions and passports stay inside their sub-sector
 });
 
 test('duty passport back side: points are cleaned and limited', () => {
-  const zone2 = zones.POLICE_BANDOBUSHT_ZONES.find(z => z.id === 'ZONE-2');
+  const zone2 = zones.policeZones().find(z => z.id === 'ZONE-2');
   const base = { title: 'T', entries: [{ entity: 'Briefing', date: '', time: '', place: '' }], targets: [{ zone: zone2.name, sector: null }] };
   const ok = instr.validateInstruction({ ...base, back_title: '  Brief Instructions – SVBC Watch Tower  ', back_points: ['  Report early. ', '', '   ', 'Stay alert.'] });
   assert.equal(ok.value.back_title, 'Brief Instructions – SVBC Watch Tower');
@@ -589,7 +602,8 @@ test('duty passport back side: points are cleaned and limited', () => {
   assert.deepEqual(instr.validateInstruction(base).value.back_points, []);
   assert.ok('error' in instr.validateInstruction({ ...base, back_points: 'not a list' }));
   assert.ok('error' in instr.validateInstruction({ ...base, back_points: Array.from({ length: 21 }, (_, i) => `Point ${i}`) }));
-  assert.equal(instr.validateInstruction({ ...base, back_points: ['x'.repeat(900)] }).value.back_points[0].length, 400);
+  // The back side is one pasted block now, so a point may run to 2000 characters.
+  assert.equal(instr.validateInstruction({ ...base, back_points: ['x'.repeat(2500)] }).value.back_points[0].length, 2000);
   assert.equal(instr.DEFAULT_BACK_POINTS.length, 10);
 });
 

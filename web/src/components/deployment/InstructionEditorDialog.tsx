@@ -5,17 +5,18 @@ import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarCheck, Check, ChevronDown, Plus, RotateCcw, Save, Trash2, X } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
 import { MultiSelectDropdown } from '../common/MultiSelectDropdown';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { limitedSubSectors, type PolicePrintScope } from '@/core/domain/police-print-scope';
 import {
   DEFAULT_BACK_POINTS, DEFAULT_BACK_TITLE, DEFAULT_CLOSING, DEFAULT_HEADING, DEFAULT_INSTRUCTION_ENTRIES, backPointsToText, backTextToPoints, defaultInstructionTitle, displayDate, MAX_ENTRIES,
   type InstructionEntry, type InstructionTarget,
 } from '@/core/domain/duty-instructions';
-import { DEFAULT_SIGNATORY_DESIGNATION } from '@/core/domain/duty-passport';
+import { defaultSignatoryDesignation } from '@/core/domain/duty-passport';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
 import { PassportPreview } from './PassportPreview';
+import { ClockTimePicker } from '../common/ClockTimePicker';
 
-type Zone = (typeof POLICE_BANDOBUSHT_ZONES)[number];
+type Zone = (ReturnType<typeof policeZones>)[number];
 const zoneLabel = (zone: Zone) => `Zone ${zone.number}: ${zone.name}`;
 const sectorLabel = (sector: Zone['sectors'][number]) => `${sector.number}: ${sector.name}`;
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-police-navy focus:outline-none focus:ring-2 focus:ring-police-navy/20';
@@ -55,7 +56,7 @@ export function InstructionEditorDialog({ instruction, onClose, onSaved, scope }
 }) {
   const editing = Boolean(instruction);
   const limited = Boolean(scope);
-  const allowedZones = limited ? POLICE_BANDOBUSHT_ZONES.filter(zone => scope!.some(area => area.zone === zone.name)) : POLICE_BANDOBUSHT_ZONES;
+  const allowedZones = limited ? policeZones().filter(zone => scope!.some(area => area.zone === zone.name)) : policeZones();
   const wholeZone = (name: string) => !limited || scope!.some(area => area.zone === name && area.sector === null);
   const sectorsFor = (zone: Zone) => wholeZone(zone.name) ? zone.sectors
     : zone.sectors.filter(sector => scope!.some(area => area.zone === zone.name && area.sector === sector.number));
@@ -291,7 +292,7 @@ export function InstructionEditorDialog({ instruction, onClose, onSaved, scope }
                     </div>
                     <div className="mt-2 grid gap-2 pl-8 sm:grid-cols-[10rem_7.5rem_minmax(0,1fr)]">
                       <input aria-label={`Row ${index + 1} date`} type="date" value={entry.date} onChange={event => update(index, 'date', event.target.value)} className={field} />
-                      <input aria-label={`Row ${index + 1} time`} type="time" value={entry.time} onChange={event => update(index, 'time', event.target.value)} className={field} />
+                      <ClockTimePicker ariaLabel={`Row ${index + 1} time`} value={entry.time} onChange={time => update(index, 'time', time)} />
                       <input aria-label={`Row ${index + 1} place`} value={entry.place} onChange={event => update(index, 'place', event.target.value)} list="instruction-places"
                         placeholder="Place" maxLength={300} className={field} />
                     </div>
@@ -356,11 +357,11 @@ export function InstructionEditorDialog({ instruction, onClose, onSaved, scope }
                   </label>
                   {limited ? (
                     <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                      Signed by the SP: <span className="font-semibold">{authority?.name || 'SP’s saved name'}</span>, {DEFAULT_SIGNATORY_DESIGNATION.join(' ')}, with the SP’s saved signature.
+                      Signed by the SP: <span className="font-semibold">{authority?.name || 'SP’s saved name'}</span>, {defaultSignatoryDesignation().join(' ')}, with the SP’s saved signature.
                     </p>
                   ) : (
                     <label className="block space-y-1">
-                      <span className={label}>Signed by <span className={hint}>(blank = {authority?.name || 'SP’s saved name'}, {DEFAULT_SIGNATORY_DESIGNATION.join(' ')})</span></span>
+                      <span className={label}>Signed by <span className={hint}>(blank = {authority?.name || 'SP’s saved name'}, {defaultSignatoryDesignation().join(' ')})</span></span>
                       <textarea value={passport.signatory} onChange={event => setPassportField('signatory', event.target.value)} rows={3} maxLength={200}
                         placeholder={'Name\nDesignation'} className={field} />
                     </label>

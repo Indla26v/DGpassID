@@ -21,12 +21,19 @@ export function getSessionTokenFromRequest(req: Request): string | null {
   return null;
 }
 
+// One session lookup per request, however many helpers ask for the user.
+const sessionLookups = new WeakMap<Request, Promise<SessionUser | null>>();
+
 export async function getAuthenticatedUser(req: Request): Promise<SessionUser | null> {
   const token = getSessionTokenFromRequest(req);
   if (!token) return null;
 
-  const hash = tokenHash(token);
-  return services.userRepository.findSessionUser(hash);
+  let lookup = sessionLookups.get(req);
+  if (!lookup) {
+    lookup = services.userRepository.findSessionUser(tokenHash(token));
+    sessionLookups.set(req, lookup);
+  }
+  return lookup;
 }
 
 export function checkCsrf(req: Request): boolean {

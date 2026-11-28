@@ -3,9 +3,10 @@
  */
 import { query } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
-import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { instructionVisibleTo, PASSPORT_FIELDS, type InstructionEntry, type InstructionInput, type InstructionTarget } from '@/core/domain/duty-instructions';
 import { deploymentScopeOf } from './deployment.repository';
+import { projectSql } from '@/modules/projects/project-context';
+import { requireProjectId } from '@/modules/projects/project-context';
 
 export interface DutyInstruction {
   id: string;
@@ -53,7 +54,7 @@ const passportValues = (input: InstructionInput) =>
 export async function listInstructions(actor: SessionUser): Promise<DutyInstruction[]> {
   const scope = deploymentScopeOf(actor);
   const res = await query<DutyInstruction>(
-    `SELECT ${fields} FROM duty_instructions ${scope === 'ALL' ? '' : "WHERE status = 'ACTIVE'"}
+    `SELECT ${fields} FROM duty_instructions WHERE ${projectSql()} ${scope === 'ALL' ? '' : "AND status = 'ACTIVE'"}
       ORDER BY (status = 'ACTIVE') DESC, updated_at DESC LIMIT 500`,
   );
   return scope === 'ALL' ? res.rows : res.rows.filter(row => instructionVisibleTo(row.targets, scope));
@@ -61,7 +62,7 @@ export async function listInstructions(actor: SessionUser): Promise<DutyInstruct
 
 /** Null when it does not exist or the actor may not see it. */
 export async function getInstruction(id: string, actor: SessionUser): Promise<DutyInstruction | null> {
-  const res = await query<DutyInstruction>(`SELECT ${fields} FROM duty_instructions WHERE id = $1`, [id]);
+  const res = await query<DutyInstruction>(`SELECT ${fields} FROM duty_instructions WHERE id = $1 AND ${projectSql()}`, [id]);
   const row = res.rows[0];
   if (!row) return null;
   const scope = deploymentScopeOf(actor);
@@ -72,10 +73,10 @@ export async function getInstruction(id: string, actor: SessionUser): Promise<Du
 export async function createInstruction(input: InstructionInput, actor: SessionUser): Promise<DutyInstruction> {
   const res = await query<DutyInstruction>(
     `INSERT INTO duty_instructions (title, heading, closing, entries, targets, created_by, updated_by,
-       duty_from, duty_to, duty_hours, security_plan, place_of_duty, signatory, batch, back_title, back_points)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $6, $7::date, $8::date, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING ${fields}`,
+       duty_from, duty_to, duty_hours, security_plan, place_of_duty, signatory, batch, back_title, back_points, project_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $6, $7::date, $8::date, $9, $10, $11, $12, $13, $14, $15::jsonb, $16) RETURNING ${fields}`,
     [input.title, input.heading, input.closing, JSON.stringify(input.entries), JSON.stringify(input.targets), actor.email, ...passportValues(input),
-      input.back_title || null, JSON.stringify(input.back_points)],
+      input.back_title || null, JSON.stringify(input.back_points), requireProjectId()],
   );
   return res.rows[0];
 }
@@ -88,7 +89,7 @@ export async function updateInstruction(id: string, input: InstructionInput, not
             duty_from = $9::date, duty_to = $10::date, duty_hours = $11, security_plan = $12, place_of_duty = $13, signatory = $14, batch = $15,
             back_title = $17, back_points = $18::jsonb,
             version = version + 1, revision_note = $7, updated_by = $8, updated_at = NOW()
-      WHERE id = $1 AND status = 'ACTIVE' AND ($16::text IS NULL OR created_by = $16)
+      WHERE id = $1 AND ${projectSql()} AND status = 'ACTIVE' AND ($16::text IS NULL OR created_by = $16)
       RETURNING ${fields}`,
     [id, input.title, input.heading, input.closing, JSON.stringify(input.entries), JSON.stringify(input.targets), note, actor.email, ...passportValues(input), ownerOf(actor),
       input.back_title || null, JSON.stringify(input.back_points)],
@@ -100,7 +101,7 @@ export async function withdrawInstruction(id: string, actor: SessionUser): Promi
   const res = await query<DutyInstruction>(
     `UPDATE duty_instructions
         SET status = 'WITHDRAWN', withdrawn_at = NOW(), updated_by = $2, updated_at = NOW()
-      WHERE id = $1 AND status = 'ACTIVE' AND ($3::text IS NULL OR created_by = $3)
+      WHERE id = $1 AND ${projectSql()} AND status = 'ACTIVE' AND ($3::text IS NULL OR created_by = $3)
       RETURNING ${fields}`,
     [id, actor.email, ownerOf(actor)],
   );

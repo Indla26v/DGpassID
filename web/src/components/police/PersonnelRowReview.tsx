@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageIcon, X } from 'lucide-react';
-import { dutyPointsFor, POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { dutyPointsFor, policeZones } from '@/core/domain/police-zones';
 import { readPolicePersonnelPhoto, type PolicePersonnelRow } from '@/lib/police-personnel-import';
 import { photoBlob, resolveReviewPhoto, personnelDetailsIssue, type PhotoOverride, type ReviewPhoto } from '@/lib/personnel-import-review';
 import { CustomSelect } from '../common/CustomSelect';
@@ -57,7 +57,7 @@ export function PersonnelRowReview({ row, photoOverride, onClose, onSave }: {
   const dialog = useDialog(true, onClose);
   const photo = resolveReviewPhoto(draft, override);
   const candidates = draft.embeddedPhoto && 'candidates' in draft.embeddedPhoto ? draft.embeddedPhoto.candidates : [];
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === draft.record.police_zone);
+  const zone = policeZones().find(item => item.name === draft.record.police_zone);
   const selectedSector = zone?.sectors.find(item => item.number === draft.record.police_sector_number);
   const selectedSubSector = selectedSector?.subSectors?.includes(draft.record.police_sector_name) ? draft.record.police_sector_name : '';
   const points = dutyPointsFor(zone?.name, selectedSector?.number, selectedSector?.subSectors?.length ? selectedSubSector || null : undefined);
@@ -113,7 +113,7 @@ export function PersonnelRowReview({ row, photoOverride, onClose, onSave }: {
                 <p aria-hidden="true" className="text-xs font-semibold text-slate-700">Bandobusth zone</p>
                 <CustomSelect ariaLabel="Bandobusth zone" wrapValue value={zone?.name ?? ''} placeholder="Choose zone" options={[
                   { value: '', label: 'Unassigned zone' },
-                  ...POLICE_BANDOBUSHT_ZONES.map(item => ({ value: item.name, label: `Zone ${item.number} · ${item.name}` })),
+                  ...policeZones().map(item => ({ value: item.name, label: `Zone ${item.number} · ${item.name}` })),
                 ]} onChange={value => setDuty({ police_zone: value, police_sector_number: '', police_sector_name: '',
                   police_point_code: '', police_point_name: '' })} />
               </div>

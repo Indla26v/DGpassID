@@ -15,13 +15,14 @@ import { fetchPrintDetails } from '@/lib/print-details';
 import { useAuth } from '@/auth/AuthProvider';
 import { PoliceOfficerEditModal } from './PoliceOfficerEditModal';
 import { WaveImportCenter } from './WaveImportCenter';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { displayRank, RANK_GROUPS } from '@/core/domain/ranks';
 import { managesAccounts } from '@/core/domain/offices';
 import { OfficerSelectionPanel } from '../deployment/OfficerSelectionPanel';
 import { PointAssignmentPortal } from '../deployment/PointAssignmentPortal';
 import { PrintTeamPortal } from '../print/PrintTeamPortal';
-import { PassportPrintButton } from '../deployment/PassportPrintButton';
+import { usePassportPrint } from '../deployment/PassportPrintButton';
+import { ActionsMenu } from '../common/ActionsMenu';
 import { PoliceExportPanel } from './PoliceExportPanel';
 import { MessagingPanel } from '../messaging/MessagingPanel';
 import { PoliceDashboard } from './PoliceDashboard';
@@ -29,6 +30,8 @@ import { InstructionsManager } from '../deployment/InstructionsManager';
 import { ScanIssuePanel } from './ScanIssuePanel';
 import { InchargePanel } from '../deployment/InchargePanel';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
+import { ProjectsPanel } from '../projects/ProjectsPanel';
+import { useScheme } from '../projects/SchemeProvider';
 import {
   ShieldCheck,
   Users,
@@ -49,7 +52,12 @@ import {
   UserCheck,
   Network,
   FolderOpen,
+  FolderKanban,
+  UserPlus,
+  Trash2,
+  Lock,
   BookUser,
+  BookOpen,
 } from 'lucide-react';
 
 interface PoliceStats {
@@ -62,16 +70,32 @@ interface PoliceStats {
 }
 
 /** Sections that show their own figures (Dashboard) or don't need the force counts (Deployment group). */
-const NO_COUNT_TILES: string[] = ['dashboard', 'selection', 'points', 'incharges'];
+/** The Projects section is hidden for now; set to true to show it in the menu again. */
+const SHOW_PROJECTS = false;
 
-export const PoliceForcePortal: React.FC = () => {
+const NO_COUNT_TILES: string[] = ['projects', 'dashboard', 'selection', 'points', 'incharges'];
+
+interface PoliceForcePortalProps {
+  /**
+   * Shown inside the Zone / sector officer area: only this section, without the Police Force menu.
+   * Their officers are limited to their zones, sectors and sub-sectors by the server.
+   */
+  embeddedTab?: 'directory' | 'print';
+}
+
+export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTab }) => {
   const { user } = useAuth();
-  const isOperator = user.role === 'POLICE_PRINT';
+  // Police print operators and zone / sector officers: print and issue for their area only, no edits.
+  const isOperator = user.role === 'POLICE_PRINT' || user.role === 'BANDOBAST_OFFICER';
   const isSp = user.role === 'ADMIN' && managesAccounts(user);
-  type PoliceSection = 'dashboard' | 'selection' | 'import' | 'points' | 'instructions' | 'incharges' | 'print' | 'scan' | 'export' | 'messages' | 'directory';
-  const [activeTab, setActiveTab] = useState<PoliceSection>(isSp ? 'dashboard' : 'directory');
+  const { project, readOnly } = useScheme();
+  type PoliceSection = 'projects' | 'dashboard' | 'selection' | 'import' | 'points' | 'instructions' | 'incharges' | 'print' | 'scan' | 'export' | 'messages' | 'directory';
+  // The SP starts on Projects when there is no project (or no scheme) yet, otherwise on the Dashboard.
+  const [activeTab, setActiveTab] = useState<PoliceSection>(embeddedTab ?? (
+    isSp ? (SHOW_PROJECTS && (!project || !project.schemeFile) ? 'projects' : 'dashboard') : 'directory'));
   // Inner menu: SP sees every section; print operators the force directory and Scan & Issue.
   const sections: SidebarEntry<PoliceSection>[] = [
+    ...(isSp && SHOW_PROJECTS ? [{ id: 'projects' as const, label: 'Projects', hint: 'Ongoing and completed events', Icon: FolderKanban }] : []),
     ...(isSp ? [{ id: 'dashboard' as const, label: 'Dashboard', hint: 'Strength by zone, rank, district', Icon: LayoutDashboard }] : []),
     // Directory and the ID card print queue under one dropdown for the SP; others only have the directory.
     ...(isSp ? [{
@@ -85,21 +109,21 @@ export const PoliceForcePortal: React.FC = () => {
     ...(isSp ? [{
       group: 'documents', label: 'Documents', hint: 'Import and export personnel', Icon: FolderOpen,
       items: [
-        { id: 'import' as const, label: 'Import', hint: 'Personnel upload', Icon: Upload },
+        ...(readOnly ? [] : [{ id: 'import' as const, label: 'Import', hint: 'Personnel upload', Icon: Upload }]),
         { id: 'export' as const, label: 'Export', hint: 'Filtered personnel download', Icon: FileDown },
       ],
-    }] : !isOperator ? [{ id: 'import' as const, label: 'Import', hint: 'Personnel upload', Icon: Upload }] : []),
+    }] : !isOperator && !readOnly ? [{ id: 'import' as const, label: 'Import', hint: 'Personnel upload', Icon: Upload }] : []),
     // The three steps of deploying the force, in order, under one dropdown.
     ...(isSp ? [{
       group: 'deployment', label: 'Deployment', hint: 'Selection, duty points, incharges', Icon: Network,
       items: [
-        { id: 'selection' as const, label: 'Officer Selection', hint: 'Pick and allot officers', Icon: Shuffle },
+        ...(readOnly ? [] : [{ id: 'selection' as const, label: 'Officer Selection', hint: 'Pick and allot officers', Icon: Shuffle }]),
         { id: 'points' as const, label: 'Duty Points', hint: 'Sub-sectors and points', Icon: MapPinned },
         { id: 'incharges' as const, label: 'Incharges', hint: 'Sector and sub-sector incharges', Icon: UserCheck },
       ],
     }] : []),
     ...(isSp ? [{ id: 'instructions' as const, label: 'Duty Passport', hint: 'Duty instructions and passports for zones', Icon: ClipboardList }] : []),
-    ...(isSp ? [{ id: 'messages' as const, label: 'Messages', hint: 'Duty passport details as SMS to officers', Icon: MessageSquareText }] : []),
+    ...(isSp && !readOnly ? [{ id: 'messages' as const, label: 'Messages', hint: 'Duty passport details as SMS to officers', Icon: MessageSquareText }] : []),
     ...(isSp || isOperator ? [{ id: 'scan' as const, label: 'Scan & Issue', hint: 'Scan ID cards to issue them', Icon: ScanLine }] : []),
   ];
   const [recentlyUpdated, setRecentlyUpdated] = useState(false);
@@ -126,6 +150,19 @@ export const PoliceForcePortal: React.FC = () => {
   const [batchNotice, setBatchNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [issueTarget, setIssueTarget] = useState<string | null>(null);
+  // Bulk issue: how many printed badges match (null = not asked yet), then confirm.
+  const [bulkIssueCount, setBulkIssueCount] = useState<number | null>(null);
+  const [bulkIssuing, setBulkIssuing] = useState(false);
+  // Officers ticked in the directory (kept while paging; cleared when the filters change).
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [pickedPrinting, setPickedPrinting] = useState(false);
+  const [addingOfficer, setAddingOfficer] = useState(false);
+  const passportPrint = usePassportPrint();
+  // Zone / sector logins edit officer details but not the posting (that is done in Duty Points / the Zone Board).
+  const isZoneOfficer = user.role === 'BANDOBAST_OFFICER';
+  const canEditOfficers = !isOperator || isZoneOfficer;
   const [issuing, setIssuing] = useState(false);
 
   const debouncedSearch = useDebouncedValue(search);
@@ -217,6 +254,83 @@ export const PoliceForcePortal: React.FC = () => {
     }
   };
 
+  const bulkIssueFilters = () => ({
+    search: debouncedSearch, police_zone: zoneFilter, police_sector: sectorFilter, police_rank: rankFilter, police_district: districtFilter,
+  });
+  const bulkIssue = async (dryRun: boolean) => {
+    setBulkIssuing(true);
+    setActionError('');
+    try {
+      const response = await fetch('/api/police-force/bulk-issue', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filters: bulkIssueFilters(), dryRun }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Could not issue the badges.');
+      if (dryRun) {
+        setBulkIssueCount(result.count);
+      } else {
+        setBulkIssueCount(null);
+        setBatchNotice(`${result.count.toLocaleString()} badge${result.count === 1 ? '' : 's'} issued.`);
+        refresh();
+        fetchStats();
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not issue the badges.');
+    } finally {
+      setBulkIssuing(false);
+    }
+  };
+  // Changing a filter asks again before issuing, and starts a new selection.
+  useEffect(() => { setBulkIssueCount(null); setPicked(new Set()); setConfirmDeleteIds(null); },
+    [debouncedSearch, zoneFilter, sectorFilter, rankFilter, districtFilter, statusFilter]);
+
+  const togglePicked = (ids: string[], on: boolean) => setPicked(current => {
+    const next = new Set(current);
+    ids.forEach(id => (on ? next.add(id) : next.delete(id)));
+    return next;
+  });
+
+  /** Print the ticked officers' ID cards in one batch (those missing a posting or photo are skipped). */
+  const printPicked = async () => {
+    setPickedPrinting(true);
+    setActionError('');
+    setBatchNotice('');
+    try {
+      const ids = [...picked];
+      const details = await fetchPrintDetails(ids);
+      const ready = details.filter(pass => !policePrintBlocker(pass));
+      if (!ready.length) throw new Error('None of the selected officers can be printed yet: each needs a zone, sector and photograph.');
+      setBatchNotice(`${ready.length} of ${ids.length} selected badge${ids.length === 1 ? '' : 's'}.` +
+        (ready.length < ids.length ? ` ${ids.length - ready.length} skipped because their assignment or photograph is incomplete.` : ''));
+      setBatch(ready);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not prepare the selected badges.');
+    } finally {
+      setPickedPrinting(false);
+    }
+  };
+
+  const deleteOfficers = async (ids: string[]) => {
+    setDeleting(true);
+    setActionError('');
+    try {
+      const response = await fetch('/api/police-force/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Could not delete the officers.');
+      setConfirmDeleteIds(null);
+      togglePicked(ids, false);
+      setBatchNotice(`${result.deleted.toLocaleString()} officer record${result.deleted === 1 ? '' : 's'} deleted.`);
+      refresh();
+      fetchStats();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not delete the officers.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const issueBadge = async () => {
     if (!issueTarget) return;
     setIssuing(true);
@@ -242,7 +356,7 @@ export const PoliceForcePortal: React.FC = () => {
     { label: 'Handed over', value: stats?.collected, icon: CheckCircle2, tone: 'bg-indigo-50 text-indigo-800' },
   ];
   const scope = user.policePrintScope ?? [];
-  const availableZones = POLICE_BANDOBUSHT_ZONES.filter(zone => !isOperator || scope.some(item => item.zone === zone.name));
+  const availableZones = policeZones().filter(zone => !isOperator || scope.some(item => item.zone === zone.name));
   const zone = availableZones.find(item => item.name === zoneFilter);
   const sectors = zone?.sectors.filter(sector => !isOperator || scope.some(item =>
     item.zone === zone.name && (item.sector === null || item.sector === sector.number),
@@ -270,6 +384,12 @@ export const PoliceForcePortal: React.FC = () => {
 
   return (
     <div className="min-w-0 space-y-4">
+      {readOnly && (
+        <p role="status" className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-950">
+          <Lock className="size-4 shrink-0" aria-hidden="true" />
+          &ldquo;{project?.name}&rdquo; is completed: read only. {isSp ? 'Reopen it in Projects to make changes.' : ''}
+        </p>
+      )}
       {activeTab === 'dashboard' && <OperationsHeader title="Police Bandobusth Force Deployment" description={isOperator ? 'Print and issue badges for your assigned zones and sectors.' : 'Personnel directory, duty assignments and pass distribution.'} />}
 
       {/* The force counts are left out where they would repeat the dashboard or are not needed (Deployment). */}
@@ -287,7 +407,7 @@ export const PoliceForcePortal: React.FC = () => {
         ))}
       </dl>}
 
-      <SectionSidebar title="Police Force" storageKey="section-menu" sections={sections} active={activeTab} onChange={setActiveTab} />
+      {!embeddedTab && <SectionSidebar title="Police Force" storageKey="section-menu" sections={sections} active={activeTab} onChange={setActiveTab} />}
       <div>
       <div className="min-w-0 space-y-4">
 
@@ -304,6 +424,7 @@ export const PoliceForcePortal: React.FC = () => {
         />
       )}
 
+      {isSp && SHOW_PROJECTS && activeTab === 'projects' && <ProjectsPanel />}
       {isSp && activeTab === 'dashboard' && <PoliceDashboard />}
 
       {isSp && activeTab === 'points' && <PointAssignmentPortal embedded />}
@@ -312,7 +433,7 @@ export const PoliceForcePortal: React.FC = () => {
 
       {isSp && activeTab === 'incharges' && <InchargePanel />}
 
-      {isSp && activeTab === 'print' && <PrintTeamPortal passType="POLICE_FORCE" embedded />}
+      {(isSp || embeddedTab === 'print') && activeTab === 'print' && <PrintTeamPortal passType="POLICE_FORCE" embedded />}
 
       {(isSp || isOperator) && activeTab === 'scan' && <ScanIssuePanel />}
 
@@ -363,21 +484,98 @@ export const PoliceForcePortal: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-            <p className="text-xs text-slate-600">{statusFilter === 'PRINTED' ? 'Bulk print uses matching printed badges.' : 'Bulk print uses matching badges ready to print.'}</p>
-            <PillButton variant="crimson" size="sm" disabled={loading || loadingBatch || search.trim() !== debouncedSearch || ['PENDING', 'COLLECTED'].includes(statusFilter)}
-              icon={<Printer className="size-3.5" />} onClick={loadBatch}>
-              {loadingBatch ? 'Preparing batch…' : batchOffset ? 'Bulk print next matching badges' : 'Bulk print filtered badges'}
-            </PillButton>
-            {batchOffset > 0 && <PillButton variant="outline" size="sm" disabled={loadingBatch}
-              onClick={() => setReprintCursor({ query: '', offset: 0 })}>Start from first badge</PillButton>}
+          {/* Directory actions: count and New officer on the left, bulk actions for the filtered list on the right. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 bg-slate-50/60 px-3 py-2.5">
+            <p className="text-sm text-slate-700" aria-live="polite">
+              <span className="font-semibold tabular-nums text-police-navy">{loading ? '…' : total.toLocaleString()}</span>
+              {' '}officer{total === 1 ? '' : 's'} match{total === 1 ? 'es' : ''}
+            </p>
+            {isSp && !readOnly && (
+              <PillButton variant="primary" size="sm" icon={<UserPlus className="size-3.5" />} onClick={() => setAddingOfficer(true)}
+                title="Add one officer by hand">New officer</PillButton>
+            )}
+            <div role="group" aria-label="Bulk actions for the filtered officers" className="ml-auto flex flex-wrap items-center gap-1.5">
+              <span className="mr-0.5 hidden text-[11px] font-bold uppercase tracking-wide text-slate-500 sm:inline">Bulk</span>
+              <PillButton variant="crimson" size="sm"
+                disabled={loading || loadingBatch || search.trim() !== debouncedSearch || ['PENDING', 'COLLECTED'].includes(statusFilter)}
+                title={['PENDING', 'COLLECTED'].includes(statusFilter)
+                  ? 'Choose another status: badges pending a posting or already handed over are not printed in bulk.'
+                  : statusFilter === 'PRINTED' ? 'Reprint the matching printed badges, 100 at a time.' : 'Print the matching badges that are ready to print, 100 at a time.'}
+                icon={<Printer className="size-3.5" />} onClick={loadBatch}>
+                {loadingBatch ? 'Preparing…' : batchOffset ? 'Print next 100' : statusFilter === 'PRINTED' ? 'Reprint badges' : 'Print badges'}
+              </PillButton>
+              {batchOffset > 0 && (
+                <PillButton variant="ghost" size="sm" disabled={loadingBatch} onClick={() => setReprintCursor({ query: '', offset: 0 })}>
+                  Start again
+                </PillButton>
+              )}
+              {!readOnly && (
+                <PillButton variant="outline" size="sm" disabled={loading || bulkIssuing || search.trim() !== debouncedSearch}
+                  icon={<CheckCircle2 className="size-3.5" />} onClick={() => void bulkIssue(true)}
+                  title="Hand over every printed badge that matches these filters (asks first).">
+                  {bulkIssuing && bulkIssueCount === null ? 'Counting…' : 'Issue badges'}
+                </PillButton>
+              )}
+            </div>
           </div>
+          {bulkIssueCount !== null && (
+            <div role="alertdialog" aria-label="Confirm bulk issue"
+              className={`flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2.5 text-xs ${bulkIssueCount ? 'border-emerald-200 bg-emerald-50 text-emerald-950' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+              <p>
+                {bulkIssueCount
+                  ? <><span className="font-semibold">Issue {bulkIssueCount.toLocaleString()} printed badge{bulkIssueCount === 1 ? '' : 's'}</span> matching these filters? They are marked handed over to the officers, by you, now.{bulkIssueCount > 5000 ? ' The first 5,000 are issued; run it again for the rest.' : ''}</>
+                  : 'No printed badges waiting to be issued match these filters. Print them first; badges already issued are left out.'}
+              </p>
+              <div className="flex gap-2">
+                <PillButton type="button" size="sm" variant="ghost" disabled={bulkIssuing} onClick={() => setBulkIssueCount(null)}>{bulkIssueCount ? 'Cancel' : 'Close'}</PillButton>
+                {bulkIssueCount > 0 && (
+                  <PillButton type="button" size="sm" variant="success" disabled={bulkIssuing} icon={<CheckCircle2 className="size-3.5" />}
+                    onClick={() => void bulkIssue(false)}>{bulkIssuing ? 'Issuing…' : `Yes, issue ${bulkIssueCount.toLocaleString()}`}</PillButton>
+                )}
+              </div>
+            </div>
+          )}
+          {picked.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-950" aria-label="Selected officers">
+              <span className="font-semibold">{picked.size.toLocaleString()} selected</span>
+              <PillButton size="sm" variant="crimson" disabled={pickedPrinting || deleting} icon={<Printer className="size-3.5" />} onClick={() => void printPicked()}>
+                {pickedPrinting ? 'Preparing…' : `Print selected (${picked.size})`}
+              </PillButton>
+              {isSp && !readOnly && (
+                <PillButton size="sm" variant="outline" className="!border-rose-300 !text-rose-700 hover:!bg-rose-50" disabled={deleting}
+                  icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDeleteIds([...picked])}>Delete selected</PillButton>
+              )}
+              <PillButton size="sm" variant="ghost" onClick={() => { setPicked(new Set()); setConfirmDeleteIds(null); }}>Clear selection</PillButton>
+            </div>
+          )}
+          {confirmDeleteIds && (
+            <div role="alertdialog" aria-label="Confirm deleting officers" className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-900">
+              <p>
+                <span className="font-semibold">
+                  Delete {confirmDeleteIds.length === 1
+                    ? (passes.find(pass => pass.id === confirmDeleteIds[0])?.full_name ?? '1 officer')
+                    : `${confirmDeleteIds.length.toLocaleString()} officers`} permanently?
+                </span> Their records, postings, Incharge and Local Officer allotments are removed and their ID cards stop verifying.
+                The audit log keeps their pass numbers. This cannot be undone.
+              </p>
+              <div className="flex gap-2">
+                <PillButton size="sm" variant="ghost" disabled={deleting} onClick={() => setConfirmDeleteIds(null)}>Cancel</PillButton>
+                <PillButton size="sm" variant="danger" disabled={deleting} icon={<Trash2 className="size-3.5" />}
+                  onClick={() => void deleteOfficers(confirmDeleteIds)}>{deleting ? 'Deleting…' : 'Yes, delete'}</PillButton>
+              </div>
+            </div>
+          )}
           {actionError && <p role="alert" className="px-3 py-2 text-sm text-rose-800">{actionError}</p>}
-          {batchNotice && <p role="status" className="px-3 py-2 text-sm text-rose-800">{batchNotice}</p>}
+          {batchNotice && !batch.length && <p role="status" className="px-3 py-2 text-sm text-emerald-800">{batchNotice}</p>}
           <div role="region" aria-label="Officer records" tabIndex={0} className="overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#8B1A1A]">
             <table className="w-full min-w-[670px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
+                  <th scope="col" className="w-8 px-2 py-2.5">
+                    <input type="checkbox" aria-label="Select all officers on this page" className="size-4 accent-police-crimson"
+                      checked={passes.length > 0 && passes.every(pass => picked.has(pass.id))} disabled={!passes.length}
+                      onChange={event => togglePicked(passes.map(pass => pass.id), event.target.checked)} />
+                  </th>
                   <th scope="col" className="px-2 py-2.5 font-semibold xl:px-3">Pass &amp; Police ID</th>
                   <th scope="col" className="px-2 py-2.5 font-semibold xl:px-3">Officer Details</th>
                   <th scope="col" className="px-2 py-2.5 font-semibold xl:px-3">Unit / District</th>
@@ -390,15 +588,15 @@ export const PoliceForcePortal: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400 font-bold">
+                    <td colSpan={8} className="py-12 text-center text-slate-400 font-bold">
                       Loading police force records…
                     </td>
                   </tr>
                 ) : error ? (
-                  <tr><td colSpan={7}><CollectionFeedback loading={false} error={error} onRetry={refresh} /></td></tr>
+                  <tr><td colSpan={8}><CollectionFeedback loading={false} error={error} onRetry={refresh} /></td></tr>
                 ) : passes.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400 font-bold">
+                    <td colSpan={8} className="py-12 text-center text-slate-400 font-bold">
                       No matching police officers found.
                     </td>
                   </tr>
@@ -409,7 +607,11 @@ export const PoliceForcePortal: React.FC = () => {
                     const hasPrinted = pass.printed_count > 0 || Boolean(pass.last_printed_at) || pass.status === 'PRINTED';
 
                     return (
-                      <tr key={pass.id} className="transition-colors duration-200 hover:bg-slate-50">
+                      <tr key={pass.id} className={`transition-colors duration-200 ${picked.has(pass.id) ? 'bg-sky-50/60' : 'hover:bg-slate-50'}`}>
+                        <td className="px-2 py-2.5 align-top">
+                          <input type="checkbox" aria-label={`Select ${pass.full_name}`} className="size-4 accent-police-crimson"
+                            checked={picked.has(pass.id)} onChange={event => togglePicked([pass.id], event.target.checked)} />
+                        </td>
                         {/* Pass & Police ID */}
                         <td className="px-2 py-2.5 align-top xl:px-3">
                           <span className="block text-xs font-semibold tabular-nums text-[#0B2545]">
@@ -496,55 +698,27 @@ export const PoliceForcePortal: React.FC = () => {
 
                         {/* Actions */}
                         <td className="px-2 py-2.5 align-top xl:px-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAutoPrintDirect(false);
-                                setActivePrintPass(pass);
-                              }}
-                              title="View duty badge" aria-label="View duty badge"
-                              className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 operations-action border border-slate-200 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-slate-500" />
-                              <span className="hidden xl:inline">View</span>
-                            </button>
-
-                            {!isOperator && <button
-                              type="button"
-                              onClick={() => setActiveEditPass(pass)}
-                              title="Edit officer" aria-label="Edit officer"
-                              className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 operations-action border border-slate-200 px-2 text-xs font-semibold text-police-navy hover:bg-slate-100"
-                            >
-                              <Edit2 className="w-3.5 h-3.5 text-blue-600" />
-                              <span className="hidden xl:inline">Edit</span>
-                            </button>}
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAutoPrintDirect(true);
-                                setActivePrintPass(pass);
-                              }}
-                              title="Print duty ID card"
-                              aria-label="Print duty ID card"
-                              className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 operations-action bg-police-crimson px-2 text-xs font-semibold text-white hover:bg-police-crimsonLight"
-                            >
-                              <Printer aria-hidden="true" className="size-3.5" />
-                              <span className="hidden xl:inline">Print</span>
-                            </button>
-                            {isSp && <PassportPrintButton passId={pass.id} assigned={Boolean(pass.police_zone && pass.police_sector_number)} />}
-                            {!isCollected && pass.status === 'PRINTED' && pass.printed_count > 0 && (
-                              issueTarget === pass.id ? (
-                                <>
-                                  <PillButton size="sm" variant="crimson" disabled={issuing} onClick={issueBadge}>Confirm issue</PillButton>
-                                  <PillButton size="sm" variant="outline" disabled={issuing} onClick={() => setIssueTarget(null)}>Cancel</PillButton>
-                                </>
-                              ) : (
-                                <PillButton size="sm" variant="outline" disabled={issuing} onClick={() => setIssueTarget(pass.id)}>Issue</PillButton>
-                              )
-                            )}
-                          </div>
+                          {issueTarget === pass.id ? (
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <PillButton size="sm" variant="crimson" disabled={issuing} onClick={issueBadge}>Confirm issue</PillButton>
+                              <PillButton size="sm" variant="outline" disabled={issuing} onClick={() => setIssueTarget(null)}>Cancel</PillButton>
+                            </div>
+                          ) : (
+                            <ActionsMenu text="Actions" label={`Actions for ${pass.full_name}`} items={[
+                              { label: 'View ID card', icon: <Eye aria-hidden="true" className="size-4 text-slate-500" />,
+                                onSelect: () => { setAutoPrintDirect(false); setActivePrintPass(pass); } },
+                              ...(canEditOfficers && !readOnly ? [{ label: 'Edit officer', icon: <Edit2 aria-hidden="true" className="size-4 text-blue-600" />,
+                                onSelect: () => setActiveEditPass(pass) }] : []),
+                              { label: 'Print ID card', icon: <Printer aria-hidden="true" className="size-4 text-police-crimson" />,
+                                onSelect: () => { setAutoPrintDirect(true); setActivePrintPass(pass); } },
+                              ...(isSp || isZoneOfficer ? [{ label: 'Print duty passport', icon: <BookOpen aria-hidden="true" className="size-4 text-police-crimson" />,
+                                onSelect: () => void passportPrint.start(pass.id, Boolean(pass.police_zone && pass.police_sector_number)) }] : []),
+                              ...(!isCollected && pass.status === 'PRINTED' && pass.printed_count > 0 && !readOnly
+                                ? [{ label: 'Issue (hand over)', icon: <CheckCircle2 aria-hidden="true" className="size-4 text-emerald-600" />, onSelect: () => setIssueTarget(pass.id) }] : []),
+                              ...(isSp && !readOnly ? [{ label: 'Delete officer', icon: <Trash2 aria-hidden="true" className="size-4" />,
+                                onSelect: () => setConfirmDeleteIds([pass.id]), danger: true }] : []),
+                            ]} />
+                          )}
                         </td>
                       </tr>
                     );
@@ -621,11 +795,33 @@ export const PoliceForcePortal: React.FC = () => {
           }} />
       )}
 
+      {passportPrint.panel}
+
+      {/* New officer (empty form) */}
+      {addingOfficer && (
+        <PoliceOfficerEditModal
+          isOpen={addingOfficer}
+          createNew
+          pass={null}
+          onClose={() => setAddingOfficer(false)}
+          onUpdated={() => undefined}
+          onCreated={message => {
+            setAddingOfficer(false);
+            setActionError('');
+            setBatchNotice(message);
+            setRecentlyUpdated(true);
+            refresh();
+            fetchStats();
+          }}
+        />
+      )}
+
       {/* Edit Police Officer Modal */}
       {activeEditPass && (
         <PoliceOfficerEditModal
           isOpen={Boolean(activeEditPass)}
           pass={activeEditPass}
+          postingEditable={!isZoneOfficer}
           onClose={() => setActiveEditPass(null)}
           onDeleted={user.role === 'ADMIN' ? id => {
             setActivePrintPass(pass => pass?.id === id ? null : pass);

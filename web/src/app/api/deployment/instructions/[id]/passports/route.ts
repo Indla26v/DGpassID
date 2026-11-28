@@ -2,13 +2,14 @@ import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
 import { services } from '@/core/services/service-container';
-import { DEFAULT_SIGNATORY_DESIGNATION, intersectScopes, MAX_PASSPORTS } from '@/core/domain/duty-passport';
+import { defaultSignatoryDesignation, intersectScopes, MAX_PASSPORTS } from '@/core/domain/duty-passport';
 import { getInstruction } from '@/modules/deployment/instructions.repository';
 import { deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { listPassportOfficers, listSectorSeniors, listZoneAccounts, passportCounts, type PassportFilters } from '@/modules/deployment/passports.repository';
 import { currentIncharges } from '@/modules/deployment/incharges.repository';
 import { listLocalOfficers } from '@/modules/deployment/local-officers.repository';
-import { dutyPassportPdf } from '@/lib/duty-passport-pdf';
+import { buildDutyPassportPdf } from '@/lib/duty-passport-pdf';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
@@ -18,7 +19,7 @@ const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').
  * SP: officers in the instruction's targets. Zone / sector login: only those also in their own area.
  * ?zone=&sector=&subSector=&q=&ids=a,b filter the officers; ?summary=1 returns counts by sector instead of the PDF.
  */
-export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -64,8 +65,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       listSectorSeniors(zonesPrinted),
       listLocalOfficers(zonesPrinted),
     ]);
-    const signatoryText = instruction.signatory?.trim() || [authority.name || 'Superintendent of Police', ...DEFAULT_SIGNATORY_DESIGNATION].join('\n');
-    const pdf = dutyPassportPdf(instruction, officers, accounts, {
+    const signatoryText = instruction.signatory?.trim() || [authority.name || 'Superintendent of Police', ...defaultSignatoryDesignation()].join('\n');
+    const pdf = await buildDutyPassportPdf(instruction, officers, accounts, {
       imageUrl: authority.signatureUrl?.startsWith('data:image/') ? authority.signatureUrl : null,
       lines: signatoryText.split('\n').map(line => line.trim()).filter(Boolean),
     }, allotments, seniors, locals);
@@ -93,3 +94,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ error: 'Could not prepare the duty passports.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

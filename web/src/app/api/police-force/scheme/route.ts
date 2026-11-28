@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { isForceCategory } from '@/core/domain/ranks';
 import { loadPoliceDashboard } from '@/modules/deployment/dashboard';
 import { schemePdf } from '@/lib/scheme-pdf';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP only: the zone-wise bandobast scheme as a PDF, counted from the officers allotted now (?force=&zone= optional). */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   if (!managesAccounts(auth.user)) {
@@ -19,13 +20,13 @@ export async function GET(req: Request) {
   const zone = searchParams.get('zone') || '';
   const district = (searchParams.get('district') || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   if (force && !isForceCategory(force)) return NextResponse.json({ error: 'Choose a force category.' }, { status: 400 });
-  if (zone && !POLICE_BANDOBUSHT_ZONES.some(item => item.name === zone)) return NextResponse.json({ error: 'Choose a zone from the scheme.' }, { status: 400 });
+  if (zone && !policeZones().some(item => item.name === zone)) return NextResponse.json({ error: 'Choose a zone from the scheme.' }, { status: 400 });
 
   try {
     const data = await loadPoliceDashboard({ force: force || undefined, zone: zone || undefined, district: district || undefined });
     const pdf = schemePdf(data, { force: force || undefined, zone: zone || undefined, district: district || undefined });
     const date = new Date().toISOString().slice(0, 10);
-    const name = `zone-wise-bb-scheme-${[force.toLowerCase(), zone ? `zone-${POLICE_BANDOBUSHT_ZONES.find(item => item.name === zone)?.number}` : '', district.toLowerCase().replace(/[^a-z0-9]+/g, '-'), date].filter(Boolean).join('-')}`;
+    const name = `zone-wise-bb-scheme-${[force.toLowerCase(), zone ? `zone-${policeZones().find(item => item.name === zone)?.number}` : '', district.toLowerCase().replace(/[^a-z0-9]+/g, '-'), date].filter(Boolean).join('-')}`;
     return new Response(Buffer.from(pdf), {
       headers: {
         'Content-Type': 'application/pdf',
@@ -38,3 +39,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Could not prepare the scheme PDF.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

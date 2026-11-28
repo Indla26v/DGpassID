@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { describeScopeArea, type PolicePrintScope } from '@/core/domain/police-print-scope';
 import { CustomSelect } from '../common/CustomSelect';
 import { PillButton } from '../common/PillButton';
@@ -13,7 +13,7 @@ export function PolicePrintScopePicker({ value, onChange }: {
   const [zone, setZone] = useState('');
   const [sector, setSector] = useState('');
   const [subSector, setSubSector] = useState('');
-  const currentZone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zone);
+  const currentZone = policeZones().find(item => item.name === zone);
   const currentSector = currentZone?.sectors.find(item => item.number === sector);
   // Already covered by the whole zone, the whole sector, or the same sub-sector.
   const alreadyIncluded = value.some(item => item.zone === zone && (item.sector === null
@@ -32,7 +32,7 @@ export function PolicePrintScopePicker({ value, onChange }: {
       <legend className="mb-2 text-sm font-semibold text-police-navy">Allowed police zones, sectors and sub-sectors</legend>
       <div className={`grid items-start gap-2 ${currentSector?.subSectors?.length ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]' : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'}`}>
         <CustomSelect ariaLabel="Assignment zone" value={zone} onChange={next => { setZone(next); setSector(''); setSubSector(''); }}
-          options={[{ value: '', label: 'Choose a zone' }, ...POLICE_BANDOBUSHT_ZONES.map(item => ({ value: item.name, label: `Zone ${item.number} · ${item.name}` }))]} />
+          options={[{ value: '', label: 'Choose a zone' }, ...policeZones().map(item => ({ value: item.name, label: `Zone ${item.number} · ${item.name}` }))]} />
         <CustomSelect ariaLabel="Assignment sector" value={sector} onChange={next => { setSector(next); setSubSector(''); }} disabled={!currentZone}
           options={[{ value: '', label: 'All sectors in this zone' }, ...(currentZone?.sectors.map(item => ({ value: item.number, label: `${item.number} · ${item.name}` })) ?? [])]} />
         {currentSector?.subSectors?.length ? (

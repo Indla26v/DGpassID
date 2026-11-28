@@ -1,24 +1,25 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { rankGroupOf } from '@/core/domain/ranks';
 import { schemeColumnOf, schemeRequirement } from '@/core/domain/scheme-requirements';
 import { deploymentScopeOf, sectorRankCounts } from '@/modules/deployment/deployment.repository';
 import { scopeTouches } from '@/core/domain/police-print-scope';
+import { withProject } from '@/modules/projects/project-context';
 
 /**
  * Scheme requirement vs officers already allotted, by rank, for one sector (and its sub-sectors).
  * Response: { required, allotted, other, total, subSectors: [{ name, required, allotted }] }
  */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
     return NextResponse.json({ error: 'You do not have permission to perform this action.' }, { status: 403 });
   }
   const { searchParams } = new URL(req.url);
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === searchParams.get('zone'));
+  const zone = policeZones().find(item => item.name === searchParams.get('zone'));
   const sector = zone?.sectors.find(item => item.number === searchParams.get('sector'));
   if (!zone || !sector) return NextResponse.json({ error: 'Choose a zone and sector from the scheme.' }, { status: 400 });
   const scope = deploymentScopeOf(auth.user);
@@ -55,3 +56,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Could not load the sector summary.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
 import { exportDistrictPersonnel, exportRankPersonnel, exportZoneDeployment } from '@/lib/dashboard-export';
 import { CustomSelect } from '../common/CustomSelect';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { FORCE_CATEGORIES, FORCE_LABELS, rankSeniority } from '@/core/domain/ranks';
 import type { ColumnCounts, DashboardColumn, MatrixNode, PoliceDashboard as DashboardData } from '@/modules/deployment/dashboard';
 
@@ -153,7 +153,7 @@ export function PoliceDashboard() {
         <div className="w-full space-y-1 sm:w-72">
           <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">Zone</span>
           <CustomSelect ariaLabel="Zone" value={zone} onChange={setZone} searchable
-            options={[{ value: '', label: 'All zones' }, ...POLICE_BANDOBUSHT_ZONES.map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))]} />
+            options={[{ value: '', label: 'All zones' }, ...policeZones().map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))]} />
         </div>
         <div className="w-full space-y-1 sm:w-56">
           <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">District / unit</span>

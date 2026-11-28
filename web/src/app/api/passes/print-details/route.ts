@@ -1,9 +1,10 @@
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { packPrintDetails } from '@/lib/print-details';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function POST(req: Request) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT']);
+async function handlePOST(req: Request) {
+  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
   const body = await req.json().catch(() => null);
@@ -19,3 +20,5 @@ export async function POST(req: Request) {
   }
   return Response.json(packPrintDetails(passes), { headers: { 'Cache-Control': 'private, no-store' } });
 }
+
+export const POST = withProject(handlePOST, { guardWrites: false });

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, TriangleAlert } from 'lucide-react';
+import { ChevronDown, Trash2, TriangleAlert } from 'lucide-react';
 import type { PersonnelImportHistoryEntry } from '@/core/domain/personnel-import-history';
 import { CollectionFeedback } from '../common/CollectionFeedback';
 import { PillButton } from '../common/PillButton';
@@ -19,6 +19,25 @@ export function PersonnelImportHistory({ onReview, disabled }: {
   const [openId, setOpenId] = useState<number | null>(null);
   // Entry being re-reviewed in the popup.
   const [reviewing, setReviewing] = useState<PersonnelImportHistoryEntry | null>(null);
+  // Entry waiting for the on-page delete confirmation.
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const removeEntry = async (entry: PersonnelImportHistoryEntry) => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const response = await fetch(`/api/police-force/import-history?id=${entry.id}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Could not delete this entry.');
+      setConfirmId(null);
+      setEntries(current => current.filter(item => item.id !== entry.id));
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Could not delete this entry.');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,6 +83,7 @@ export function PersonnelImportHistory({ onReview, disabled }: {
               <th scope="col" className="px-3 py-2.5 text-right">Flagged</th>
               <th scope="col" className="px-3 py-2.5 text-right">Needs review</th>
               <th scope="col" className="px-3 py-2.5 text-right">Skipped</th>
+              <th scope="col" className="w-10 px-2 py-2.5"><span className="sr-only">Delete</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -106,10 +126,37 @@ export function PersonnelImportHistory({ onReview, disabled }: {
                   </div>
                 </td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{entry.skipped.toLocaleString()}</td>
+                <td className="px-2 py-2.5 text-right">
+                  <button type="button" disabled={disabled || deleting} aria-label={`Delete history entry for ${entry.filename}`} title="Delete this history entry"
+                    onClick={() => { setDeleteError(''); setConfirmId(confirmId === entry.id ? null : entry.id); }}
+                    className="grid size-8 place-items-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40">
+                    <Trash2 aria-hidden="true" className="size-4" />
+                  </button>
+                </td>
               </tr>
+              {confirmId === entry.id && (
+                <tr className="bg-rose-50">
+                  <td colSpan={10} className="px-3 py-2.5">
+                    <div role="alertdialog" aria-label={`Confirm deleting the history entry for ${entry.filename}`}
+                      className="flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900">
+                      <p>
+                        <span className="font-semibold">Delete the history entry for {entry.filename}?</span> It is removed from this list,
+                        with its flagged and held-back rows. The {(entry.created + entry.updated).toLocaleString()} officers it imported are not changed.
+                        {entry.needsReview > 0 && <span className="font-semibold"> Its {entry.needsReview.toLocaleString()} rows still to review can then no longer be re-reviewed.</span>}
+                      </p>
+                      <div className="flex gap-2">
+                        <PillButton type="button" size="sm" variant="ghost" disabled={deleting} onClick={() => setConfirmId(null)}>Cancel</PillButton>
+                        <PillButton type="button" size="sm" variant="danger" disabled={deleting} icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                          onClick={() => void removeEntry(entry)}>{deleting ? 'Deleting…' : 'Yes, delete entry'}</PillButton>
+                      </div>
+                    </div>
+                    {deleteError && <p role="alert" className="mt-1 text-xs font-semibold text-rose-800">{deleteError}</p>}
+                  </td>
+                </tr>
+              )}
               {isOpen && (
                 <tr id={`import-flagged-${entry.id}`}>
-                  <td colSpan={9} className="bg-amber-50/40 px-3 pb-3 pt-1">
+                  <td colSpan={10} className="bg-amber-50/40 px-3 pb-3 pt-1">
                     <p className="mb-1.5 text-xs text-slate-600">
                       These officers were imported, but the value shown was missing or invalid and was left blank. Correct them in the Directory (Edit),
                       or fix the file and import it again.

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
 import { unallotOfficers } from '@/modules/deployment/deployment.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -9,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Sends officers back to Officer Selection by removing their zone, sector, sub-sector and point.
  * SP: any officer. Zone / sector officer: only officers inside their own zone or sector.
  */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -32,3 +33,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not send the officers back.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

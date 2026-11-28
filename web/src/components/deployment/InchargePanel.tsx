@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, CornerDownRight, RefreshCw, Search, TriangleAlert, UserCheck, UserPlus, Wand2, X } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { displayRank, rankSeniority } from '@/core/domain/ranks';
 import { isSeniorRank, SUB_SECTOR_OFFICERS, topRankOfficers } from '@/core/domain/duty-passport';
 import type { DeploymentOfficer } from '@/modules/deployment/deployment.repository';
@@ -11,7 +11,7 @@ import type { InchargeRecord } from '@/modules/deployment/incharges.repository';
 import type { LocalOfficerRecord } from '@/modules/deployment/local-officers.repository';
 import { LocalOfficerLine, type LocalSlot } from './LocalOfficerLine';
 
-type Zone = (typeof POLICE_BANDOBUSHT_ZONES)[number];
+type Zone = (ReturnType<typeof policeZones>)[number];
 /** A place to allot: a sub-sector, or (subSector null) a sector that has no sub-sectors. */
 type Slot = { zone: string; sector: string; subSector: string | null };
 const keyOf = (slot: Slot) => `${slot.zone}|${slot.sector}|${slot.subSector ?? ''}`;
@@ -42,7 +42,7 @@ export function InchargePanel() {
   const [picking, setPicking] = useState<Slot | null>(null);
   const [confirmAuto, setConfirmAuto] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
-  const zones = POLICE_BANDOBUSHT_ZONES;
+  const zones = policeZones();
   const [open, setOpen] = useState<Set<string>>(() => new Set(zones.slice(0, 1).map(zone => zone.name)));
 
   useEffect(() => {

@@ -1,26 +1,27 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { passportIncharges } from '@/core/domain/duty-passport';
 import { scopeTouches } from '@/core/domain/police-print-scope';
 import { deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { currentIncharges } from '@/modules/deployment/incharges.repository';
 import { listLocalOfficers } from '@/modules/deployment/local-officers.repository';
 import { listSectorSeniors, listZoneAccounts } from '@/modules/deployment/passports.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 /**
  * Passport footer names for one sector or sub-sector (?zone=&sector=&subSector=), as they will print:
  * Sector Incharge, Sub-sector Incharge and the next officers with phones. SP, or a login covering that area.
  */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
     return NextResponse.json({ error: 'Duty passports are managed by the District SP office.' }, { status: 403 });
   }
   const params = new URL(req.url).searchParams;
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === params.get('zone'));
+  const zone = policeZones().find(item => item.name === params.get('zone'));
   const sector = zone?.sectors.find(item => item.number === params.get('sector'));
   const subSector = params.get('subSector') || null;
   if (!zone || !sector || (subSector && !sector.subSectors?.includes(subSector))) {
@@ -44,3 +45,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Could not load the incharges.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

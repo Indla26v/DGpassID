@@ -1,10 +1,11 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellInput, type RowInput } from 'jspdf-autotable';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { FORCE_LABELS, type ForceCategory } from '@/core/domain/ranks';
 import { istTimestamp } from '@/core/domain/deployment-sheet';
 import { DASHBOARD_COLUMNS, type ColumnCounts, type DashboardColumn, type MatrixNode, type PoliceDashboard } from '@/modules/deployment/dashboard';
 import { pdfText } from './instruction-pdf';
+import { currentProject } from '@/core/domain/scheme';
 
 type Color = [number, number, number];
 const BAND: Color = [221, 217, 196];
@@ -83,7 +84,7 @@ export function schemePdf(data: PoliceDashboard, options: { force?: string; zone
   };
 
   // Title and the zone summary.
-  let y = band(MARGIN, ['DGs/IGs Conference - 2026', 'Zone Wise BB Scheme']);
+  let y = band(MARGIN, [currentProject()?.name ?? 'Bandobast scheme', 'Zone Wise BB Scheme']);
   const scope = [
     'Allotted strength',
     options.force ? `Force: ${FORCE_LABELS[options.force as ForceCategory] ?? options.force}` : '',
@@ -98,7 +99,7 @@ export function schemePdf(data: PoliceDashboard, options: { force?: string; zone
 
   const grand: ColumnCounts = {};
   for (const zone of data.matrix) for (const column of columns) grand[column] = (grand[column] ?? 0) + (zone.counts[column] ?? 0);
-  const zoneInfo = (node: MatrixNode) => POLICE_BANDOBUSHT_ZONES.find(zone => zone.name === node.key);
+  const zoneInfo = (node: MatrixNode) => policeZones().find(zone => zone.name === node.key);
   table(y, 'Zone', 'Place of bandobust', [
     ...data.matrix.map(node => [String(zoneInfo(node)?.number ?? ''), pdfText(node.key), ...countCells(node.counts, node.total)]),
     [{ content: 'Grand Total', colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } }, ...countCells(grand, sum(grand), true)],

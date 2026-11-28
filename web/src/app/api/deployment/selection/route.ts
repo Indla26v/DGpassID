@@ -5,9 +5,10 @@ import { isForceCategory, RANK_GROUPS } from '@/core/domain/ranks';
 import { officerAge } from '@/lib/officer-age';
 import { getAgeCutoffYears, listPoliceStations, listSelectionPool } from '@/modules/deployment/deployment.repository';
 import { selectOfficers } from '@/modules/deployment/selection';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP only: randomly selects officers of one rank group from the chosen districts (preview, nothing is saved). */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -51,6 +52,8 @@ export async function POST(req: Request) {
       count,
       cutoff,
       max => crypto.randomInt(max),
+      // Officers already ticked by hand stay in the selection and count toward the number.
+      Array.isArray(body.keepIds) ? body.keepIds.filter((id: unknown) => typeof id === 'string').slice(0, 5000) : [],
     );
     return NextResponse.json({
       ...result,
@@ -62,3 +65,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not select officers.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

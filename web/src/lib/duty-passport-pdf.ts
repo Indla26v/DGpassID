@@ -5,11 +5,12 @@ import autoTable, { type RowInput } from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { DEFAULT_BACK_TITLE, INSTRUCTION_COLUMNS, instructionRows } from '@/core/domain/duty-instructions';
 import {
-  PASSPORT_CONFERENCE, PASSPORT_LEAD, PASSPORT_TITLE, passportFields, passportIncharges, passportPeriodLine,
+  passportConference, PASSPORT_LEAD, PASSPORT_TITLE, passportFields, passportIncharges, passportPeriodLine,
   type InchargeAllotment, type PassportOfficer, type SectorOfficer, type ZoneAccount,
 } from '@/core/domain/duty-passport';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
 import { pdfText } from './instruction-pdf';
+import { needsUnicodeImage, renderTextImages, textImageKey, type TextImage, type TextImageRequest } from './pdf-unicode-text';
 
 type Color = [number, number, number];
 const RED: Color = [178, 34, 34];
@@ -77,6 +78,10 @@ export function dutyPassportPdf(
   allotments: InchargeAllotment[] = [],
   sectorOfficers: SectorOfficer[] = [],
   localOfficers: InchargeAllotment[] = [],
+  /** Telugu / other non-Latin text blocks, already rendered (see buildDutyPassportPdf). */
+  textImages: Map<string, TextImage> = new Map(),
+  /** Filled with the non-Latin text blocks that still need rendering. */
+  missingText: TextImageRequest[] = [],
 ): Uint8Array {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const { left, right } = loadLogos();
@@ -91,6 +96,21 @@ export function dutyPassportPdf(
 
   const write = (value: string, x: number, y: number, font: 'times' | 'helvetica', style: string, size: number, color: Color,
     options: { align?: 'left' | 'center' | 'right'; width?: number; charSpace?: number } = {}) => {
+    // Telugu and other scripts the PDF fonts cannot print: place the pre-rendered image of the text instead.
+    if (needsUnicodeImage(value)) {
+      const request: TextImageRequest = { text: value, sizePt: size, widthMm: options.width ?? contentW, bold: style.includes('bold'), align: options.align };
+      const image = textImages.get(textImageKey(request));
+      if (!image) {
+        missingText.push(request);
+        return y + size * 0.3528 * 1.3;
+      }
+      const left = options.align === 'center' ? x - image.widthMm / 2 : options.align === 'right' ? x - image.widthMm : x;
+      const top = y - size * 0.3528 * 0.95;
+      // One alias per text block, so a batch of passports embeds each image once.
+      const alias = `text-${[...textImageKey(request)].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 7) >>> 0}`;
+      doc.addImage(image.dataUrl, 'PNG', left, top, image.widthMm, image.heightMm, alias, 'FAST');
+      return y + image.heightMm;
+    }
     doc.setFont(font, style);
     doc.setFontSize(size);
     doc.setTextColor(...color);
@@ -107,7 +127,7 @@ export function dutyPassportPdf(
     doc.addImage(left, 'PNG', MARGIN, 12, 20, 20, 'passport-left-logo', 'FAST');
     doc.addImage(right, 'PNG', PAGE_W - MARGIN - crestW, 12, crestW, 20, 'passport-right-logo', 'FAST');
     write(PASSPORT_TITLE, PAGE_W / 2, 21, 'times', 'bold', 22, RED, { align: 'center', charSpace: 0.4 });
-    write(PASSPORT_CONFERENCE, PAGE_W / 2, 27.5, 'helvetica', 'bold', 8, HEAD, { align: 'center', charSpace: 0.15 });
+    write(passportConference(), PAGE_W / 2, 27.5, 'helvetica', 'bold', 8, HEAD, { align: 'center', charSpace: 0.15 });
     if (period) write(period, PAGE_W / 2, 32, 'helvetica', 'bold', 8, SUB, { align: 'center', width: 120 });
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.35);
@@ -219,7 +239,7 @@ export function dutyPassportPdf(
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(...SUB);
-      doc.text(pdfText(PASSPORT_CONFERENCE), MARGIN, 16, { charSpace: 0.15 });
+      doc.text(pdfText(passportConference()), MARGIN, 16, { charSpace: 0.15 });
       doc.setFont('helvetica', 'normal');
       doc.text(pdfText(`${officer.full_name}${officer.police_id_number ? ` · G.No. ${officer.police_id_number}` : ''}`), PAGE_W - MARGIN, 16, { align: 'right' });
       doc.setDrawColor(0, 0, 0);
@@ -242,4 +262,17 @@ export function dutyPassportPdf(
   }
 
   return new Uint8Array(doc.output('arraybuffer'));
+}
+
+/**
+ * Builds the passports, rendering any Telugu (or other non-Latin) text as images first so it prints correctly.
+ * Text that is all Latin goes straight to the PDF as before.
+ */
+export async function buildDutyPassportPdf(...args: Parameters<typeof dutyPassportPdf>): Promise<Uint8Array> {
+  const [instruction, officers, accounts, signature, allotments, sectorOfficers, localOfficers] = args;
+  const missing: TextImageRequest[] = [];
+  const first = dutyPassportPdf(instruction, officers, accounts, signature, allotments, sectorOfficers, localOfficers, new Map(), missing);
+  if (!missing.length) return first;
+  const images = await renderTextImages(missing);
+  return dutyPassportPdf(instruction, officers, accounts, signature, allotments, sectorOfficers, localOfficers, images);
 }

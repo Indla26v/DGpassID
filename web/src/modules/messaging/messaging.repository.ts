@@ -4,7 +4,9 @@
  * do not change what a running campaign sends.
  */
 import { query, withTransaction } from '@/infrastructure/db/pool';
-import { POLICE_BANDOBUSHT_ZONES, resolveDutyPosting } from '@/core/domain/police-zones';
+import { currentProject, projectDateLabel } from '@/core/domain/scheme';
+import { projectSql, requireProjectId } from '@/modules/projects/project-context';
+import { policeZones, resolveDutyPosting } from '@/core/domain/police-zones';
 import { displayRank } from '@/core/domain/ranks';
 import { listOfficersForExport, type PoliceExportFilters, type PoliceExportRow } from '@/modules/deployment/deployment.repository';
 import { displayDate, formatEntryCell, type InstructionEntry, type InstructionTarget } from '@/core/domain/duty-instructions';
@@ -33,28 +35,40 @@ const SETTING_KEYS: Record<keyof MessageSettings, string> = {
   templateBody: 'msg_template_body',
 };
 
-const DEFAULT_SETTINGS: MessageSettings = {
-  eventName: process.env.NEXT_PUBLIC_CONFERENCE_NAME?.trim() || 'DGPs Conference 2026',
-  eventDates: process.env.NEXT_PUBLIC_CONFERENCE_DATES?.trim() || '',
-  contact: '',
-  signature: 'SP Tirupati Police',
-  templateBody: DEFAULT_TEMPLATE_BODY,
-};
+/** The event name and dates belong to the project; contact, signature and template are shared. */
+const PER_PROJECT: (keyof MessageSettings)[] = ['eventName', 'eventDates'];
+const settingKey = (field: keyof MessageSettings) =>
+  PER_PROJECT.includes(field) ? `${SETTING_KEYS[field]}:p${requireProjectId()}` : SETTING_KEYS[field];
+
+function defaultSettings(): MessageSettings {
+  const project = currentProject();
+  const from = projectDateLabel(project?.validFrom);
+  const to = projectDateLabel(project?.validTo);
+  return {
+    eventName: project?.shortName || project?.name || '',
+    eventDates: from && to && from !== to ? `${from} - ${to}` : from || to,
+    contact: '',
+    signature: 'SP Tirupati Police',
+    templateBody: DEFAULT_TEMPLATE_BODY,
+  };
+}
 
 export async function getMessageSettings(): Promise<MessageSettings> {
+  const fields = Object.keys(SETTING_KEYS) as (keyof MessageSettings)[];
   const res = await query<{ key: string; value: string }>(
-    'SELECT key, value FROM conference_configs WHERE key = ANY($1::text[])', [Object.values(SETTING_KEYS)]);
+    'SELECT key, value FROM conference_configs WHERE key = ANY($1::text[])', [fields.map(settingKey)]);
   const stored = new Map(res.rows.map(row => [row.key, row.value]));
-  const settings = { ...DEFAULT_SETTINGS };
-  for (const [field, key] of Object.entries(SETTING_KEYS) as [keyof MessageSettings, string][]) {
-    if (stored.has(key)) settings[field] = stored.get(key)!;
+  const settings = defaultSettings();
+  for (const field of fields) {
+    if (stored.has(settingKey(field))) settings[field] = stored.get(settingKey(field))!;
   }
   return settings;
 }
 
 export async function saveMessageSettings(settings: MessageSettings): Promise<void> {
   await withTransaction(async client => {
-    for (const [field, key] of Object.entries(SETTING_KEYS) as [keyof MessageSettings, string][]) {
+    for (const field of Object.keys(SETTING_KEYS) as (keyof MessageSettings)[]) {
+      const key = settingKey(field);
       await client.query(
         `INSERT INTO conference_configs (key, value, description) VALUES ($1, $2, 'SMS duty message setting')
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
@@ -67,20 +81,21 @@ export async function saveMessageSettings(settings: MessageSettings): Promise<vo
 export async function listBriefings(): Promise<Briefing[]> {
   const res = await query<Briefing>(
     `SELECT zone, sector, briefing_date::text AS briefing_date, to_char(briefing_time, 'HH24:MI') AS briefing_time, venue
-       FROM zone_briefings ORDER BY zone, sector NULLS FIRST`);
+       FROM zone_briefings WHERE ${projectSql()} ORDER BY zone, sector NULLS FIRST`);
   return res.rows;
 }
 
 /** Replaces all briefings with the given list (empty rows dropped). */
 export async function saveBriefings(briefings: Briefing[], actor: string): Promise<void> {
   await withTransaction(async client => {
-    await client.query('DELETE FROM zone_briefings');
+    const projectId = requireProjectId();
+    await client.query('DELETE FROM zone_briefings WHERE project_id = $1', [projectId]);
     for (const item of briefings) {
       if (!item.briefing_date && !item.briefing_time && !item.venue) continue;
       await client.query(
-        `INSERT INTO zone_briefings (zone, sector, briefing_date, briefing_time, venue, updated_by)
-         VALUES ($1, $2, $3::date, $4::time, $5, $6)`,
-        [item.zone, item.sector || null, item.briefing_date || null, item.briefing_time || null, item.venue?.trim() || null, actor],
+        `INSERT INTO zone_briefings (zone, sector, briefing_date, briefing_time, venue, updated_by, project_id)
+         VALUES ($1, $2, $3::date, $4::time, $5, $6, $7)`,
+        [item.zone, item.sector || null, item.briefing_date || null, item.briefing_time || null, item.venue?.trim() || null, actor, projectId],
       );
     }
   });
@@ -116,7 +131,7 @@ async function loadPassportContext(zones: string[]): Promise<PassportContext> {
   const [instructions, accounts, allotments, seniors, locals] = await Promise.all([
     query<PassportContext['instructions'][number]>(
       `SELECT targets, entries, duty_from::text AS duty_from, duty_to::text AS duty_to, place_of_duty
-         FROM duty_instructions WHERE status = 'ACTIVE' ORDER BY updated_at DESC`).then(res => res.rows),
+         FROM duty_instructions WHERE status = 'ACTIVE' AND ${projectSql()} ORDER BY updated_at DESC`).then(res => res.rows),
     listZoneAccounts(), currentIncharges(zones), listSectorSeniors(zones), listLocalOfficers(zones),
   ]);
   return { instructions, accounts, allotments, seniors, locals };
@@ -160,7 +175,7 @@ function passportValuesFor(row: PoliceExportRow, context: PassportContext, subSe
 }
 
 function valuesFor(row: PoliceExportRow, settings: MessageSettings, briefings: Briefing[], context: PassportContext): MessageValues {
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === row.police_zone);
+  const zone = policeZones().find(item => item.name === row.police_zone);
   const posting = resolveDutyPosting(row.police_zone, row.police_sector_number, row.police_sector_name);
   const sectorName = posting.sector?.name ?? (row.police_sector_name || '');
   const briefing = briefingFor(briefings, row.police_zone, row.police_sector_number);
@@ -247,9 +262,9 @@ export async function createCampaign(input: {
 }): Promise<string> {
   return withTransaction(async client => {
     const campaign = await client.query<{ id: string }>(
-      `INSERT INTO message_campaigns (created_by, filters, dlt_message_id, sender_id, body_snapshot, param_order, dry_run)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [input.actor, JSON.stringify(input.filters), input.dltMessageId, input.senderId, input.body, JSON.stringify(input.order), input.dryRun],
+      `INSERT INTO message_campaigns (created_by, filters, dlt_message_id, sender_id, body_snapshot, param_order, dry_run, project_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [input.actor, JSON.stringify(input.filters), input.dltMessageId, input.senderId, input.body, JSON.stringify(input.order), input.dryRun, requireProjectId()],
     );
     const id = campaign.rows[0].id;
     const rows = input.recipients.map(item => ({
@@ -265,9 +280,9 @@ export async function createCampaign(input: {
       );
     }
     await client.query(
-      `INSERT INTO audit_logs (action, performed_by, user_role, details)
-       VALUES ('SMS_CAMPAIGN_CREATED', $1, 'ADMIN', $2)`,
-      [input.actor, `SMS send ${id}: ${rows.length} recipients (${rows.filter(row => row.status === 'SKIPPED').length} skipped), DLT message ${input.dltMessageId || '(not set)'}${input.dryRun ? ', dry run' : ''}.`],
+      `INSERT INTO audit_logs (action, performed_by, user_role, details, project_id)
+       VALUES ('SMS_CAMPAIGN_CREATED', $1, 'ADMIN', $2, $3)`,
+      [input.actor, `SMS send ${id}: ${rows.length} recipients (${rows.filter(row => row.status === 'SKIPPED').length} skipped), DLT message ${input.dltMessageId || '(not set)'}${input.dryRun ? ', dry run' : ''}.`, requireProjectId()],
     );
     return id;
   });
@@ -278,7 +293,7 @@ export async function getCampaign(id: string): Promise<(CampaignSummary & { body
     `SELECT c.id, c.created_by, c.created_at, c.dlt_message_id, c.sender_id, c.dry_run, c.status, c.filters,
             c.body_snapshot, c.param_order, ${COUNTS}
        FROM message_campaigns c LEFT JOIN message_recipients r ON r.campaign_id = c.id
-      WHERE c.id = $1 GROUP BY c.id`, [id]);
+      WHERE c.id = $1 AND ${projectSql('c')} GROUP BY c.id`, [id]);
   return res.rows[0] ?? null;
 }
 
@@ -286,7 +301,7 @@ export async function listCampaigns(limit = 50): Promise<CampaignSummary[]> {
   const res = await query<CampaignSummary>(
     `SELECT c.id, c.created_by, c.created_at, c.dlt_message_id, c.sender_id, c.dry_run, c.status, c.filters, ${COUNTS}
        FROM message_campaigns c LEFT JOIN message_recipients r ON r.campaign_id = c.id
-      GROUP BY c.id ORDER BY c.created_at DESC LIMIT $1`, [limit]);
+      WHERE ${projectSql('c')} GROUP BY c.id ORDER BY c.created_at DESC LIMIT $1`, [limit]);
   return res.rows;
 }
 

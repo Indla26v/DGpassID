@@ -1,10 +1,11 @@
 /**
  * Sector-wise deployment list ("Final" sheet format): officers grouped under a heading per
- * Zone / Sector / Sub-sector (duty points are not listed), numbered from 1 inside each group, senior ranks first.
+ * Zone / Sector / Sub-sector / Duty point (points in scheme order, then officers not yet on a point), numbered from 1 inside each group, senior ranks first.
  * Shared by the Excel, CSV and PDF exports. No path aliases (loaded directly by the tests).
  */
-import { POLICE_BANDOBUSHT_ZONES } from './police-zones';
+import { allDutyPoints, findDutyPoint, policeZones } from './police-zones';
 import { normalizeRank, rankSeniority } from './ranks';
+import { currentProject } from './scheme';
 
 export interface SheetOfficer {
   full_name: string;
@@ -17,15 +18,21 @@ export interface SheetOfficer {
   police_sector_number: string | null;
   police_sector_name: string | null;
   police_custom_sector?: string | null;
+  police_point_code?: string | null;
+  police_point_name?: string | null;
 }
 
 export const SECTOR_WISE_COLUMNS = ['S. No.', 'Rank', 'G.No.', 'Name', 'Place of working', 'Mobile No.', 'District'] as const;
-export const SECTOR_WISE_TITLE = '61st ALL INDIA DGPs / IGPs CONFERENCE-2026, TIRUPATI.';
+/** Title of sector-wise deployment sheets: the project's name and venue. */
+export function sectorWiseTitle(): string {
+  const project = currentProject();
+  return [project?.name, project?.venue].filter(Boolean).join(', ').toUpperCase() + '.';
+}
 export const SECTOR_WISE_SUBTITLE = 'SECTOR WISE FORCE DEPLOYMENT';
 export const NOT_ALLOTTED = 'Not allotted to a zone';
 
 export interface SectorWiseBlock {
-  /** Heading lines, e.g. ["Zone 2: … | Sector 1: …", "Sub-sector: 1(A) …"]. */
+  /** Heading lines, e.g. ["Zone 2: Venues", "Sector 1: … | Sub-sector: 1(A) …", "Duty point: IISER main gate"]. */
   heading: string[];
   /** Officer rows in SECTOR_WISE_COLUMNS order, numbered from 1. */
   rows: string[][];
@@ -35,17 +42,22 @@ const BIG = 1_000_000;
 
 export function buildSectorWiseBlocks(officers: SheetOfficer[]): SectorWiseBlock[] {
   const groups = new Map<string, { order: number[]; heading: string[]; officers: SheetOfficer[] }>();
+  // Scheme order of the duty points, so point blocks follow the scheme.
+  const pointOrder = new Map(allDutyPoints().map((point, index) => [point.code, index]));
+  // Places (zone / sector / sub-sector) where at least one officer is on a point: the others there get a "not yet" block.
+  const placeKey = (officer: SheetOfficer) => [officer.police_zone, officer.police_sector_number, officer.police_sector_name].join('|');
+  const placesWithPoints = new Set(officers.filter(officer => officer.police_point_code || officer.police_point_name?.trim()).map(placeKey));
 
   for (const officer of officers) {
     const zoneName = (officer.police_zone ?? '').trim();
     let order: number[];
     let heading: string[];
     if (!zoneName) {
-      order = [BIG, 0, 0];
+      order = [BIG, 0, 0, 0];
       heading = [NOT_ALLOTTED];
     } else {
-      const zoneIndex = POLICE_BANDOBUSHT_ZONES.findIndex(item => item.name === zoneName);
-      const zone = zoneIndex >= 0 ? POLICE_BANDOBUSHT_ZONES[zoneIndex] : undefined;
+      const zoneIndex = policeZones().findIndex(item => item.name === zoneName);
+      const zone = zoneIndex >= 0 ? policeZones()[zoneIndex] : undefined;
       const sectorIndex = zone ? zone.sectors.findIndex(item => item.number === officer.police_sector_number) : -1;
       const sector = zone && sectorIndex >= 0 ? zone.sectors[sectorIndex] : undefined;
       const subSectorIndex = sector?.subSectors?.indexOf(officer.police_sector_name ?? '') ?? -1;
@@ -56,14 +68,20 @@ export function buildSectorWiseBlocks(officers: SheetOfficer[]): SectorWiseBlock
       const sectorLabel = sector ? `${sector.number}: ${sector.name}`
         : officer.police_sector_number ? `${officer.police_sector_number}${customName ? `: ${customName}` : ''}` : 'Sector not assigned';
 
+      const point = findDutyPoint(officer.police_point_code);
+      const pointName = point?.name ?? officer.police_point_name?.trim() ?? '';
       order = [
         zone ? zone.number : BIG - 1,
         sector ? sectorIndex : BIG,
         // Officers posted to the sector itself come before its sub-sectors.
         subSector ? subSectorIndex : -1,
+        // Duty points in scheme order, then officers here who are not on a point yet.
+        pointName ? (point ? pointOrder.get(point.code) ?? BIG - 1 : BIG - 1) : BIG,
       ];
-      heading = [`${zoneLabel} | ${sectorLabel}`];
-      if (subSector) heading.push(`Sub-sector: ${subSector}`);
+      // One line each: zone, then sector (with its sub-sector), then the duty point.
+      heading = [zoneLabel, subSector ? `${sectorLabel} | Sub-sector: ${subSector}` : sectorLabel];
+      if (pointName) heading.push(`Duty point: ${pointName}`);
+      else if (placesWithPoints.has(placeKey(officer))) heading.push('Duty point: not yet assigned');
     }
 
     const key = heading.join('\n');

@@ -4,6 +4,7 @@ import { managesAccounts } from '@/core/domain/offices';
 import { services } from '@/core/services/service-container';
 import { describeTargets, targetsWithinScope, validateInstruction } from '@/core/domain/duty-instructions';
 import { updateInstruction, withdrawInstruction } from '@/modules/deployment/instructions.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -11,7 +12,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Edit a sent instruction (with a note on what changed) or withdraw it ({ action: 'withdraw' }).
  * SP: any instruction. Zone / sector login: only instructions they created, kept within their own area.
  */
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   const notYours = 'This instruction is not active, or you did not create it.';
@@ -54,3 +55,5 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: 'Could not save the instruction.' }, { status: 500 });
   }
 }
+
+export const PATCH = withProject(handlePATCH);

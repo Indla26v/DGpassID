@@ -4,9 +4,10 @@ import { managesAccounts } from '@/core/domain/offices';
 import { services } from '@/core/services/service-container';
 import { describeTargets, targetsWithinScope, validateInstruction } from '@/core/domain/duty-instructions';
 import { createInstruction, listInstructions } from '@/modules/deployment/instructions.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP: all duty instructions. Zone / sector login: active instructions sent to their area. */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
 }
 
 /** SP: create and send a duty instruction to any zones. Zone / sector login: only to their own zones and sectors. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -48,3 +49,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not send the instruction.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const POST = withProject(handlePOST);

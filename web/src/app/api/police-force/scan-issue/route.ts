@@ -4,6 +4,7 @@ import { managesAccounts } from '@/core/domain/offices';
 import { services } from '@/core/services/service-container';
 import { tokenFromQrPayload } from '@/core/domain/duty-passport';
 import { findScannedOfficer, type ScannedOfficer } from '@/modules/deployment/passports.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const NOT_PRINTED = 'Confirm a successful print before issuing the badge.';
 
@@ -25,7 +26,7 @@ const officerView = (officer: ScannedOfficer) => ({
  * Scan & Issue: a duty ID card / duty passport QR (or the code a handheld scanner types) marks that
  * officer's ID card as issued. SP: any officer. Zone / sector logins and police print operators: their area only.
  */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER', 'POLICE_PRINT']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -63,3 +64,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not issue the ID card. Try again.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'POLICE_PRINT']);
+async function handlePOST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await authorizeRequest(req, ['ADMIN', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   const { id } = await params;
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
@@ -20,3 +21,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: 'Could not issue the badge. Try again.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { getCampaign, listCampaignRecipients } from '@/modules/messaging/messaging.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUSES = new Set(['QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'SKIPPED', 'SIMULATED']);
 
 /** SP only: campaign progress and its recipients (optionally one status). */
-export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const { id } = await params;
@@ -17,3 +18,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const recipients = await listCampaignRecipients(id, status && STATUSES.has(status) ? status : undefined);
   return NextResponse.json({ campaign, recipients });
 }
+
+export const GET = withProject(handleGET);

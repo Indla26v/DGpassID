@@ -1,4 +1,4 @@
-import { POLICE_BANDOBUSHT_ZONES } from './police-zones';
+import { policeZones } from './police-zones';
 
 /**
  * An area a login covers: a whole zone (sector null), one sector, or one sub-sector of a sector.
@@ -12,7 +12,7 @@ export function parsePolicePrintScope(value: unknown): PolicePrintScope[] | null
   const scope = new Map<string, PolicePrintScope>();
   for (const item of value) {
     if (!item || typeof item !== 'object') return null;
-    const zone = POLICE_BANDOBUSHT_ZONES.find(candidate => candidate.name === item.zone);
+    const zone = policeZones().find(candidate => candidate.name === item.zone);
     const sector = item.sector === null ? null : zone?.sectors.find(candidate => candidate.number === item.sector);
     if (!zone || (item.sector !== null && !sector)) return null;
     const subSector = item.subSector === undefined || item.subSector === null || item.subSector === '' ? null : String(item.subSector);

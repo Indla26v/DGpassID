@@ -13,6 +13,11 @@ export interface UserEntity {
   role: UserRole;
   officeId: OfficeId | null;
   policePrintScope?: PolicePrintScope[];
+  /** Project a scoped police login belongs to (null for admins and campus roles). */
+  projectId?: number | null;
+  projectName?: string | null;
+  /** Latest sign-in (account lists only). */
+  lastSignIn?: string | null;
   password_hash?: string;
   is_active: boolean;
   created_at: string;
@@ -25,4 +30,6 @@ export interface SessionUser {
   role: UserRole;
   officeId: OfficeId | null;
   policePrintScope?: PolicePrintScope[];
+  /** Project a scoped police login belongs to (null for admins and campus roles). */
+  projectId?: number | null;
 }

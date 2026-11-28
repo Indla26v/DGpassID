@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { RANK_GROUPS } from '@/core/domain/ranks';
 import { allotOfficers } from '@/modules/deployment/deployment.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** SP only: allots the selected officers to a zone and sector. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
     if (!passIds.length || passIds.length > 5000 || passIds.some(id => typeof id !== 'string' || !UUID.test(id))) {
       return NextResponse.json({ error: 'Select between 1 and 5000 officers.' }, { status: 400 });
     }
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === body.zone);
+    const zone = policeZones().find(item => item.name === body.zone);
     const sector = zone?.sectors.find(item => item.number === body.sectorNumber);
     if (!zone || !sector) return NextResponse.json({ error: 'Choose a zone and sector from the scheme.' }, { status: 400 });
     const subSector = typeof body.subSector === 'string' && body.subSector.trim() ? body.subSector.trim() : null;
@@ -42,3 +43,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not allot the officers.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

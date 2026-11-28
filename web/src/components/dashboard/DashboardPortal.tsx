@@ -4,7 +4,7 @@ import { OperationsHeader } from '../common/OperationsHeader';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { PillButton } from '../common/PillButton';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import {
   ShieldCheck,
   Building2,
@@ -188,7 +188,7 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
             <div>
               <h4 className="mb-1 text-sm font-semibold text-[#0B2545]">Bandobusth zones</h4>
               <dl className="divide-y divide-slate-100">
-                {POLICE_BANDOBUSHT_ZONES.map((zone) => {
+                {policeZones().map((zone) => {
                   const count = zoneCounts.get(zone.name.toLowerCase()) ?? 0;
                   const percentage = totalPolice > 0 ? (count / totalPolice) * 100 : 0;
                   return (

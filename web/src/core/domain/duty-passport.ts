@@ -6,6 +6,7 @@ import { displayDate, type InstructionTarget } from './duty-instructions';
 import { findDutyPoint, resolveDutyPosting } from './police-zones';
 import type { PolicePrintScope } from './police-print-scope';
 import { normalizeRank, RANK_SENIORITY, rankSeniority } from './ranks';
+import { currentProject } from './scheme';
 
 export interface PassportOfficer {
   id: string;
@@ -35,9 +36,17 @@ export interface ZoneAccount {
 }
 
 export const PASSPORT_TITLE = 'DUTY PASSPORT';
-export const PASSPORT_CONFERENCE = '61ST ALL INDIA CONFERENCE OF DGS & IGS - TIRUPATI';
+/** Heading line on duty passports: the project's name and venue, e.g. "61ST ALL INDIA CONFERENCE OF DGPS & IGPS 2026 - IISER TIRUPATI". */
+export function passportConference(): string {
+  const project = currentProject();
+  return [project?.name, project?.venue].filter(Boolean).join(' - ').toUpperCase();
+}
 export const PASSPORT_LEAD = 'You are drafted for the following Bandobust.';
-export const DEFAULT_SIGNATORY_DESIGNATION = ['Superintendent of Police,', 'Tirupati District.'];
+/** Designation lines under the signatory's name: the project's, split after commas ("Superintendent of Police," / "Tirupati District."). */
+export function defaultSignatoryDesignation(): string[] {
+  const text = currentProject()?.signatoryDesignation?.trim() || 'Superintendent of Police, Tirupati District.';
+  return text.split(/(?<=,)\s+/).map(line => line.trim()).filter(Boolean);
+}
 export const NOT_ASSIGNED = 'Not Assigned';
 export const MAX_PASSPORTS = 1000;
 

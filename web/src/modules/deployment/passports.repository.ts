@@ -7,8 +7,9 @@ import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { isSeniorRank, type PassportOfficer, type SectorOfficer, type ZoneAccount } from '@/core/domain/duty-passport';
 import type { InstructionTarget } from '@/core/domain/duty-instructions';
 import { rankSeniority } from '@/core/domain/ranks';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { deploymentScopeOf } from './deployment.repository';
+import { projectSql } from '@/modules/projects/project-context';
 
 export interface PassportFilters {
   zone?: string;
@@ -36,7 +37,7 @@ function areaClause(areas: InstructionTarget[], params: unknown[]): string {
 
 function passportWhere(areas: InstructionTarget[], filters: PassportFilters, params: unknown[]): string {
   const where = [
-    "pass_type = 'POLICE_FORCE'", "status <> 'REVOKED'",
+    "pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'",
     "NULLIF(BTRIM(police_zone), '') IS NOT NULL", "NULLIF(BTRIM(police_sector_number), '') IS NOT NULL",
     areaClause(areas, params),
   ];
@@ -63,9 +64,9 @@ export async function listPassportOfficers(areas: InstructionTarget[], filters: 
       LIMIT $${params.length}`,
     params,
   );
-  const zoneOrder = (name: string | null) => POLICE_BANDOBUSHT_ZONES.findIndex(zone => zone.name === name);
+  const zoneOrder = (name: string | null) => policeZones().findIndex(zone => zone.name === name);
   const sectorOrder = (officer: PassportOfficer) => {
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === officer.police_zone);
+    const zone = policeZones().find(item => item.name === officer.police_zone);
     const sectorIndex = zone?.sectors.findIndex(item => item.number === officer.police_sector_number) ?? -1;
     const sector = zone?.sectors[sectorIndex];
     return [sectorIndex, sector?.subSectors?.indexOf(officer.police_sector_name ?? '') ?? -1];
@@ -97,7 +98,7 @@ export async function listSectorSeniors(zones: string[]): Promise<SectorOfficer[
   const res = await query<SectorOfficer>(
     `SELECT id, police_zone AS zone, police_sector_number AS sector, police_sector_name AS sector_name, full_name, rank, mobile_number
        FROM passes
-      WHERE pass_type = 'POLICE_FORCE' AND status <> 'REVOKED' AND police_zone = ANY($1::text[])
+      WHERE pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED' AND police_zone = ANY($1::text[])
         AND NULLIF(BTRIM(police_sector_number), '') IS NOT NULL`,
     [zones],
   );
@@ -107,7 +108,7 @@ export async function listSectorSeniors(zones: string[]): Promise<SectorOfficer[
 /** Active zone / sector logins with their areas, for the passport footer. */
 export async function listZoneAccounts(): Promise<ZoneAccount[]> {
   const res = await query<{ name: string; police_print_scope: PolicePrintScope[] }>(
-    "SELECT name, police_print_scope FROM app_users WHERE role = 'BANDOBAST_OFFICER' AND is_active ORDER BY name",
+    `SELECT name, police_print_scope FROM app_users WHERE role = 'BANDOBAST_OFFICER' AND is_active AND ${projectSql()} ORDER BY name`,
   );
   return res.rows.map(row => ({ name: row.name, scope: Array.isArray(row.police_print_scope) ? row.police_print_scope : [] }));
 }
@@ -137,7 +138,7 @@ export async function findScannedOfficer(token: string, actor: SessionUser): Pro
     `SELECT id, pass_number, full_name, rank, police_id_number, police_zone, police_sector_number, police_sector_name,
             photo_url, status, printed_count, collected_at, handover_officer_name
        FROM passes
-      WHERE verification_token = $1 AND pass_type = 'POLICE_FORCE' AND status <> 'REVOKED' AND ${area}
+      WHERE verification_token = $1 AND pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED' AND ${area}
       LIMIT 1`,
     params,
   );

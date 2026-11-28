@@ -3,10 +3,11 @@
  * requirements), and breakdowns by district, force, gender and rank.
  */
 import { query } from '@/infrastructure/db/pool';
-import { POLICE_BANDOBUSHT_ZONES, resolveDutyPosting } from '@/core/domain/police-zones';
+import { policeZones, resolveDutyPosting } from '@/core/domain/police-zones';
 import { AR_RANKS, normalizeRank, rankGroupOf } from '@/core/domain/ranks';
 import { SCHEME_RANK_COLUMNS, schemeColumnOf, schemeRequirement, type RankRequirement } from '@/core/domain/scheme-requirements';
 import { policeDistrictSql } from './deployment.repository';
+import { projectSql } from '@/modules/projects/project-context';
 
 /** Civil scheme columns, then each AR (Armed Reserve) rank on its own, most senior first, then anything else. */
 export const AR_DASHBOARD_COLUMNS = ['RI', 'RSI', 'ARSI', 'ARHC', 'ARPC'] as const;
@@ -65,12 +66,12 @@ const hasValues = (requirement: RankRequirement) => Object.values(requirement).s
 
 export async function loadPoliceDashboard(filters: { force?: string; zone?: string; district?: string }): Promise<PoliceDashboard> {
   const params: unknown[] = [];
-  const where = ["pass_type = 'POLICE_FORCE'", "status <> 'REVOKED'"];
+  const where = ["pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'"];
   if (filters.force) { params.push(filters.force); where.push(`force_category = $${params.length}`); }
   if (filters.zone) { params.push(filters.zone); where.push(`police_zone = $${params.length}`); }
   if (filters.district) { params.push(filters.district.toLowerCase()); where.push(`LOWER(${policeDistrictSql}) = $${params.length}`); }
   const districtList = await query<{ district: string }>(
-    `SELECT DISTINCT ${policeDistrictSql} AS district FROM passes WHERE pass_type = 'POLICE_FORCE' AND status <> 'REVOKED' ORDER BY 1`,
+    `SELECT DISTINCT ${policeDistrictSql} AS district FROM passes WHERE pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED' ORDER BY 1`,
   );
   const res = await query<GroupRow>(
     `SELECT NULLIF(BTRIM(police_zone), '') AS police_zone, police_sector_number, police_sector_name, rank,
@@ -131,7 +132,7 @@ export async function loadPoliceDashboard(filters: { force?: string; zone?: stri
     return { key, label, counts, total: sum(counts), required: required && hasValues(required) ? required : null, children };
   };
 
-  const zones = filters.zone ? POLICE_BANDOBUSHT_ZONES.filter(zone => zone.name === filters.zone) : POLICE_BANDOBUSHT_ZONES;
+  const zones = filters.zone ? policeZones().filter(zone => zone.name === filters.zone) : policeZones();
   const matrix = zones.map(zone => {
     const zoneRequired: RankRequirement = {};
     const sectors = zone.sectors.map(sector => {

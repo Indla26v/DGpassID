@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { findDutyPoint, policeZones } from '@/core/domain/police-zones';
 import { FORCE_LABELS, RANK_GROUPS, isForceCategory } from '@/core/domain/ranks';
 import { services } from '@/core/services/service-container';
 import { deploymentScopeOf, listOfficersForExport, type PoliceExportFilters } from '@/modules/deployment/deployment.repository';
 import { policeExportCsv, policeExportPdf, policeExportXlsx } from '@/lib/police-export';
+import { withProject } from '@/modules/projects/project-context';
 
 /**
  * SP (any zone) or zone/sector officer (own zones and sectors only). Police Force personnel with combinable filters:
@@ -13,7 +14,7 @@ import { policeExportCsv, policeExportPdf, policeExportXlsx } from '@/lib/police
  * parameter (zones=A&zones=B) because zone and district names can contain commas.
  * format=json returns the count and a preview; csv | xlsx | pdf return a file.
  */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -26,13 +27,22 @@ export async function GET(req: Request) {
 
   const list = (key: string) => [...new Set(searchParams.getAll(key).map(item => item.trim()).filter(Boolean))].slice(0, 100);
   const zoneNames = [...new Set([...list('zones'), ...(searchParams.get('zone') ? [searchParams.get('zone') as string] : [])])];
-  const zones = zoneNames.map(name => POLICE_BANDOBUSHT_ZONES.find(item => item.name === name));
+  const zones = zoneNames.map(name => policeZones().find(item => item.name === name));
   if (zones.some(item => !item)) return NextResponse.json({ error: 'Choose zones from the scheme.' }, { status: 400 });
   const chosenZones = zones as NonNullable<(typeof zones)[number]>[];
   const zone = chosenZones.length === 1 ? chosenZones[0] : undefined;
   if (searchParams.get('sector') && !zone) return NextResponse.json({ error: 'Choose exactly one zone to filter by sector.' }, { status: 400 });
   const sector = searchParams.get('sector') ? zone?.sectors.find(item => item.number === searchParams.get('sector')) : undefined;
   if (searchParams.get('sector') && !sector) return NextResponse.json({ error: 'Choose a sector inside the zone.' }, { status: 400 });
+  // Sub-sector and duty point narrow a chosen sector.
+  const subSector = searchParams.get('subSector') || '';
+  if (subSector && !sector?.subSectors?.includes(subSector)) return NextResponse.json({ error: 'Choose a sub-sector inside the sector.' }, { status: 400 });
+  const pointCode = searchParams.get('point') || '';
+  const point = pointCode ? findDutyPoint(pointCode) : undefined;
+  if (pointCode && (!point || !zone || !sector || point.zone !== zone.name || point.sectorNumber !== sector.number
+    || (subSector && point.subSector !== subSector))) {
+    return NextResponse.json({ error: 'Choose a duty point inside the sector.' }, { status: 400 });
+  }
 
   // Zone / sector officers export only inside their own scope.
   const scope = deploymentScopeOf(auth.user);
@@ -58,6 +68,8 @@ export async function GET(req: Request) {
   const filters: PoliceExportFilters = {
     zones: chosenZones.map(item => item.name),
     sectorNumber: sector?.number,
+    subSector: subSector || undefined,
+    pointCode: point?.code,
     scopePairs,
     districts: list('districts'),
     ranks: groups.flatMap(group => [...group!.ranks]),
@@ -72,6 +84,8 @@ export async function GET(req: Request) {
     const summary = [
       chosenZones.length ? chosenZones.map(item => `Zone ${item.number}: ${item.name}`).join(', ') : scope === 'ALL' ? 'All zones' : 'All my zones',
       sector ? `${sector.number}: ${sector.name}` : null,
+      subSector ? `Sub-sector: ${subSector}` : null,
+      point ? `Point: ${point.name}` : null,
       filters.districts.length ? `Districts: ${filters.districts.join(', ')}` : 'All districts',
       groups.length ? `Ranks: ${groups.map(group => group!.group).join(', ')}` : 'All ranks',
       isForceCategory(force) ? `Force: ${FORCE_LABELS[force]}` : 'All forces',
@@ -105,3 +119,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Could not export the police personnel list.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

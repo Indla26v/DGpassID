@@ -2,12 +2,13 @@ import { IAuditRepository } from '@/core/interfaces/audit-repository.interface';
 import { AuditLogEntity, CreateAuditLogInput } from '@/core/domain/entities/audit.entity';
 import { query } from '../db/pool';
 import { PoolClient } from 'pg';
+import { currentProject } from '@/core/domain/scheme';
 
 export class PostgresAuditRepository implements IAuditRepository {
   async createLog(input: CreateAuditLogInput, client?: PoolClient): Promise<AuditLogEntity> {
     const res = await query<AuditLogEntity>(
-      `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details, project_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
       [
         input.pass_id || null,
@@ -16,6 +17,8 @@ export class PostgresAuditRepository implements IAuditRepository {
         input.performed_by,
         input.user_role,
         input.details || null,
+        // Entries written while working in a project (e.g. personnel import history) carry it.
+        currentProject()?.id ?? null,
       ],
       client
     );

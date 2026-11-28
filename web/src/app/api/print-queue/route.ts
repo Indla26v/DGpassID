@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function GET(req: Request) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT']);
+async function handleGET(req: Request) {
+  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { searchParams } = new URL(req.url);
   // Police Force and Campus & Agencies have independent queues.
   const requestedType = searchParams.get('pass_type');
-  const passType = auth.user.role === 'POLICE_PRINT' ? 'POLICE_FORCE'
+  const passType = auth.user.role === 'POLICE_PRINT' || auth.user.role === 'BANDOBAST_OFFICER' ? 'POLICE_FORCE'
     : auth.user.role === 'PRINT_TEAM' ? 'CAMPUS'
     : requestedType === 'POLICE_FORCE' || requestedType === 'CAMPUS' ? requestedType : undefined;
   const options = {
@@ -27,8 +28,8 @@ export async function GET(req: Request) {
   return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-export async function POST(req: Request) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT']);
+async function handlePOST(req: Request) {
+  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -102,3 +103,6 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const GET = withProject(handleGET, { guardWrites: false });
+export const POST = withProject(handlePOST, { guardWrites: false });

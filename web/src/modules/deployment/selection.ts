@@ -91,14 +91,20 @@ export function selectOfficers(
   count: number,
   cutoffYears: number,
   randomInt: RandomInt,
+  /** Officers the SP already ticked by hand: always kept and counted in the requested number. */
+  keepIds: readonly string[] = [],
 ): SelectionResult {
   const requested = Math.max(0, Math.floor(count));
   const unique = [...new Map(pool.map(candidate => [candidate.id, candidate])).values()];
-  const shuffled = shuffle(unique, randomInt);
+  const keep = new Set(keepIds.filter(id => unique.some(candidate => candidate.id === id)));
+  const kept = unique.filter(candidate => keep.has(candidate.id));
+  const shuffled = [...kept, ...shuffle(unique.filter(candidate => !keep.has(candidate.id)), randomInt)];
   const notes: string[] = [];
+  if (kept.length > requested) notes.push(`${kept.length} officers were already ticked, more than the ${requested} asked for; all are kept.`);
 
   if (rankGroup !== ASI_HC_GROUP) {
-    const selectedIds = shuffled.slice(0, requested).map(candidate => candidate.id);
+    // Hand-ticked officers come first in the list, so they are always among those taken.
+    const selectedIds = shuffled.slice(0, Math.max(requested, kept.length)).map(candidate => candidate.id);
     const shortfall = requested - selectedIds.length;
     if (shortfall > 0) notes.push(`Only ${selectedIds.length} ${rankGroup} officers match these districts.`);
     return {
@@ -117,6 +123,15 @@ export function selectOfficers(
   };
   const free = (predicate: (candidate: SelectionCandidate) => boolean) =>
     shuffled.filter(candidate => !taken.has(candidate.id) && predicate(candidate));
+
+  // 0. Hand-ticked officers fill their own sub-rank / age place first (or stay on top of the count).
+  for (const candidate of kept) {
+    const band = ageBand(candidate.age, cutoffYears);
+    const bucket = buckets.find(item => item.rank === candidate.rank && item.band === band && item.actual < item.target)
+      ?? buckets.find(item => item.rank === candidate.rank && item.actual < item.target);
+    if (bucket) take(candidate, bucket);
+    else { taken.add(candidate.id); selectedIds.push(candidate.id); }
+  }
 
   // 1. Exact sub-rank and age band.
   for (const bucket of buckets) {
@@ -150,6 +165,12 @@ export function selectOfficers(
       selectedIds.push(candidate.id);
     });
     if (matches.length) notes.push(`${matches.length} ${bucket.rank} place(s) filled with other ASI/HC ranks.`);
+  }
+
+  // Hand-ticked officers outside every place still count: drop the newest automatic picks beyond the number asked for.
+  const limit = Math.max(requested, kept.length);
+  for (let index = selectedIds.length - 1; selectedIds.length > limit && index >= 0; index -= 1) {
+    if (!keep.has(selectedIds[index])) selectedIds.splice(index, 1);
   }
 
   // Report the composition actually selected (officers with no recorded age are listed in the notes, not in a band).

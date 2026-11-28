@@ -8,7 +8,7 @@ import { useAuth } from '@/auth/AuthProvider';
 import { OperationsHeader } from '../common/OperationsHeader';
 import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
-import { dutyPointsFor, POLICE_BANDOBUSHT_ZONES, type PoliceSectorItem } from '@/core/domain/police-zones';
+import { dutyPointsFor, policeZones, type PoliceSectorItem } from '@/core/domain/police-zones';
 import { limitedSubSectors } from '@/core/domain/police-print-scope';
 import { displayRank, FORCE_CATEGORIES, FORCE_LABELS, rankGroupOf, RANK_GROUPS } from '@/core/domain/ranks';
 import type { DeploymentOfficer } from '@/modules/deployment/deployment.repository';
@@ -23,7 +23,7 @@ export function PointAssignmentPortal({ embedded = false }: { embedded?: boolean
   const { user } = useAuth();
   const isSp = user.role === 'ADMIN';
   const scope = useMemo(() => user.policePrintScope ?? [], [user.policePrintScope]);
-  const zones = POLICE_BANDOBUSHT_ZONES.filter(zone => isSp || scope.some(item => item.zone === zone.name));
+  const zones = policeZones().filter(zone => isSp || scope.some(item => item.zone === zone.name));
   const [zoneName, setZoneName] = useState(zones[0]?.name ?? '');
   const zone = zones.find(item => item.name === zoneName);
   const zoneWide = isSp || scope.some(item => item.zone === zoneName && item.sector === null);

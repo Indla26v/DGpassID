@@ -14,7 +14,7 @@ import { PassDetailsGate } from '../common/PassDetailsGate';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
 import { ASI_HC_RANKS, isArRank, normalizeRank, POLICE_RANKS } from '@/core/domain/ranks';
 import { formatPhotoUrl } from '@/lib/identity-validation';
-import { X, ShieldCheck, User, Camera, Upload, AlertCircle, Save, Trash2 } from 'lucide-react';
+import { ShieldCheck, User, Camera, Upload, AlertCircle, Save, Trash2 } from 'lucide-react';
 
 const rankOptions = POLICE_RANKS.map((rank) => ({
   value: rank,
@@ -27,7 +27,16 @@ interface PoliceOfficerEditModalProps {
   onClose: () => void;
   onUpdated: (updated: PassEntity) => void;
   onDeleted?: (id: string) => void;
+  /** Add a new officer with an empty form instead of editing `pass`. */
+  createNew?: boolean;
+  /** After a new officer is saved: how it went (added, or matched an existing officer and updated it). */
+  onCreated?: (message: string) => void;
+  /** False for zone / sector logins: the posting is shown but changed only in Duty Points / the Zone Board. */
+  postingEditable?: boolean;
 }
+
+/** Empty record for the "New officer" form. */
+const NEW_OFFICER = { id: '', pass_number: '', full_name: '', rank: 'PC', govt_id_type: 'Aadhaar' } as unknown as PassEntity;
 
 export const PoliceOfficerEditModal: React.FC<PoliceOfficerEditModalProps> = ({
   pass,
@@ -35,19 +44,26 @@ export const PoliceOfficerEditModal: React.FC<PoliceOfficerEditModalProps> = ({
   onClose,
   onUpdated,
   onDeleted,
+  createNew,
+  onCreated,
+  postingEditable = true,
 }) => {
+  if (isOpen && createNew) {
+    return <PoliceOfficerEditModalContent pass={NEW_OFFICER} isOpen onClose={onClose} onUpdated={onUpdated} onCreated={onCreated} />;
+  }
   if (!isOpen || !pass) return null;
   return (
     <PassDetailsGate id={pass.id} key={pass.id} onClose={onClose}>
-      {details => <PoliceOfficerEditModalContent pass={details} isOpen={isOpen} onClose={onClose} onUpdated={onUpdated} onDeleted={onDeleted} />}
+      {details => <PoliceOfficerEditModalContent pass={details} isOpen={isOpen} onClose={onClose} onUpdated={onUpdated} onDeleted={onDeleted} postingEditable={postingEditable} />}
     </PassDetailsGate>
   );
 };
 
 const PoliceOfficerEditModalContent: React.FC<
   Omit<PoliceOfficerEditModalProps, 'pass'> & { pass: PassEntity }
-> = ({ pass, isOpen, onClose, onUpdated, onDeleted }) => {
+> = ({ pass, isOpen, onClose, onUpdated, onDeleted, onCreated, postingEditable = true }) => {
   const dialogRef = useDialog(isOpen, onClose);
+  const isNew = !pass.id;
 
   // Form State
   const [fullName, setFullName] = useState(pass.full_name || '');
@@ -144,12 +160,39 @@ const PoliceOfficerEditModalContent: React.FC<
         govt_id_type: govtIdType,
         govt_id_number: govtIdNumber.trim(),
         photo_url: photoUrl || null,
-        police_zone: policeZone || null,
-        police_sector_number: policeSectorNumber || null,
-        police_sector_name: policeSectorName || null,
-        police_custom_sector: policeCustomSector || null,
-        security_component: securityComponent || null,
+        ...(postingEditable ? {
+          police_zone: policeZone || null,
+          police_sector_number: policeSectorNumber || null,
+          police_sector_name: policeSectorName || null,
+          police_custom_sector: policeCustomSector || null,
+          security_component: securityComponent || null,
+        } : {}),
       };
+
+      if (isNew) {
+        // Saved through the import checks: Aadhaar / mobile validation, duty posting from the scheme, and
+        // matching an officer already in the directory (then that record is updated instead of a duplicate).
+        const res = await fetch('/api/passes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          // A blank Aadhaar may be added later (the officer is saved and flagged); a mistyped one is shown as an error.
+          body: JSON.stringify({
+            records: [{ ...payload, pass_type: 'POLICE_FORCE', personnel_type: 'POLICE' }],
+            allowIncomplete: !govtIdNumber.trim(),
+          }),
+        });
+        const result = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(result?.error || 'Could not add the officer.');
+        if (result?.errors?.length) throw new Error(String(result.errors[0]).replace(/^Row 1:\s*/, ''));
+        const notes = [...(result?.warnings ?? []), ...(result?.flags ?? [])]
+          .map((note: string) => String(note).replace(/^Row 1:\s*/, ''))
+          .map(note => (/^Aadhaar \(blank\)/.test(note) ? 'No Aadhaar entered yet; add it later with Edit.' : note));
+        onCreated?.((result?.updated
+          ? `${fullName.trim().toUpperCase()} matched an officer already in the directory, so that record was updated.`
+          : `${fullName.trim().toUpperCase()} was added.`) + (notes.length ? ` Note: ${notes.join(' ')}` : ''));
+        onClose();
+        return;
+      }
 
       const res = await fetch(`/api/passes/${pass.id}`, {
         method: 'PATCH',
@@ -205,7 +248,7 @@ const PoliceOfficerEditModalContent: React.FC<
         className="w-full max-w-4xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden my-auto"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 bg-[#0B2545] text-white shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-[#0B2545] text-white shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-5 h-5 text-slate-200" />
@@ -213,29 +256,44 @@ const PoliceOfficerEditModalContent: React.FC<
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-black tracking-tight uppercase">
-                  Edit Police Officer Record
+                  {isNew ? 'New Police Officer' : 'Edit Police Officer Record'}
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#8B1A1A] text-white">
-                  {pass.pass_number}
-                </span>
+                {!isNew && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#8B1A1A] text-white">
+                    {pass.pass_number}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-300 font-medium mt-0.5">
-                Update officer identification, photo credentials, and Bandobusth sector posting
+                {isNew
+                  ? 'Enter the officer’s details, photo and (optionally) the Bandobusth posting. A pass number is given on saving.'
+                  : 'Update officer identification, photo credentials, and Bandobusth sector posting'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 hover:bg-white/20 hover:text-white transition"
-            aria-label="Close"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {/* Actions at the top, always in view while the form scrolls. */}
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {onDeleted && !isNew && (
+              <button type="button" onClick={handleDelete} disabled={loading || deleting}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-rose-300/60 px-3.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/20 disabled:opacity-50">
+                <Trash2 className="size-4" aria-hidden="true" />
+                {deleting ? 'Deleting…' : 'Delete'}
+              </button>
+            )}
+            <button type="button" onClick={onClose} disabled={loading || deleting}
+              className="inline-flex min-h-9 items-center rounded-full bg-white/10 px-3.5 text-xs font-semibold text-slate-100 hover:bg-white/20 disabled:opacity-50">
+              Cancel
+            </button>
+            <button type="submit" form="police-officer-form" disabled={loading || deleting}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[#8B1A1A] px-4 text-xs font-semibold text-white shadow-sm hover:bg-[#A32020] disabled:opacity-50">
+              <Save className="size-4" aria-hidden="true" />
+              {loading ? 'Saving…' : isNew ? 'Add officer' : 'Save'}
+            </button>
+          </div>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-6">
+        <form id="police-officer-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-6">
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-2.5 text-xs text-rose-800 shadow-2xs">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -414,6 +472,15 @@ const PoliceOfficerEditModalContent: React.FC<
 
             {/* Right Column: Duty Posting & Sector Selection (7 cols) */}
             <div className="lg:col-span-7 space-y-4">
+              {!postingEditable ? (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                  <p className="font-semibold text-slate-900">Bandobusth posting</p>
+                  <p className="mt-1">{pass.police_zone
+                    ? [pass.police_zone, pass.police_sector_number, pass.police_sector_name !== pass.police_sector_number ? pass.police_sector_name : null, pass.police_point_name].filter(Boolean).join(' · ')
+                    : 'Not yet allotted'}</p>
+                  <p className="mt-2 text-xs text-slate-500">Change the posting in Duty Points or on the Zone Board.</p>
+                </div>
+              ) : (
               <PoliceBandobusthSelector
                 zone={policeZone}
                 sectorNumber={policeSectorNumber}
@@ -423,36 +490,10 @@ const PoliceOfficerEditModalContent: React.FC<
                 onChange={handleDutyChange}
                 loading={loading}
               />
+              )}
             </div>
           </div>
 
-          {/* Modal Actions */}
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
-            {onDeleted && (
-              <PillButton type="button" variant="outline" size="md" className="mr-auto text-rose-800"
-                onClick={handleDelete} disabled={loading || deleting} icon={<Trash2 className="size-4" />}>
-                {deleting ? 'Deleting…' : 'Delete officer'}
-              </PillButton>
-            )}
-            <PillButton
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={onClose}
-              disabled={loading || deleting}
-            >
-              Cancel
-            </PillButton>
-            <PillButton
-              type="submit"
-              variant="crimson"
-              size="md"
-              disabled={loading || deleting}
-              icon={<Save className="w-4 h-4" />}
-            >
-              {loading ? 'Saving Changes...' : 'Save Changes'}
-            </PillButton>
-          </div>
         </form>
       </div>
 

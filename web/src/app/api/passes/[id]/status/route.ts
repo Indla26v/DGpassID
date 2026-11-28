@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { PassStatus } from '@/core/domain/types/pass-status.enum';
+import { withProject } from '@/modules/projects/project-context';
 
 const VALID_STATUSES: PassStatus[] = [
   'DRAFT',
@@ -13,7 +14,7 @@ const VALID_STATUSES: PassStatus[] = [
   'REVOKED',
 ];
 
-export async function PATCH(
+async function handlePATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -37,3 +38,5 @@ export async function PATCH(
     return NextResponse.json({ error: message }, { status: message === 'Pass not found.' ? 404 : 400 });
   }
 }
+
+export const PATCH = withProject(handlePATCH, { guardWrites: false });

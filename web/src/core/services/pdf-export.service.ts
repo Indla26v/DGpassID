@@ -113,7 +113,7 @@ export class PdfExportService implements IPdfExportService {
         : '—';
 
       const validFrom = getPassValidFrom(p);
-      const validPeriod = `${validFrom ? this.formatDate(validFrom) : 'On print'} to ${this.formatDate(PASS_VALID_TO)}`;
+      const validPeriod = `${validFrom ? this.formatDate(validFrom) : 'On print'} to ${this.formatDate((p.pass_type === 'POLICE_FORCE' && p.valid_to) || PASS_VALID_TO)}`;
 
       return [
         String(idx + 1),

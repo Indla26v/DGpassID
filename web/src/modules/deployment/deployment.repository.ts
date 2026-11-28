@@ -7,6 +7,8 @@ import { query, withTransaction } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { DEFAULT_AGE_CUTOFF_YEARS } from '@/lib/officer-age';
+import { projectSql } from '@/modules/projects/project-context';
+import { requireProjectId } from '@/modules/projects/project-context';
 
 export const policeDistrictSql = "COALESCE(NULLIF(BTRIM(police_unit_district), ''), NULLIF(BTRIM(institution_other), ''), 'Tirupati')";
 
@@ -56,7 +58,7 @@ export async function setAgeCutoffYears(value: number): Promise<void> {
 /** Police stations of the officers in the chosen districts (all districts when none), for the selection filter. */
 export async function listPoliceStations(districts: string[]): Promise<string[]> {
   const params: unknown[] = [];
-  const where = ["pass_type = 'POLICE_FORCE'", "status <> 'REVOKED'", "NULLIF(BTRIM(police_station), '') IS NOT NULL"];
+  const where = ["pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'", "NULLIF(BTRIM(police_station), '') IS NOT NULL"];
   if (districts.length) {
     params.push(districts.map(district => district.toLowerCase()));
     where.push(`LOWER(${policeDistrictSql}) = ANY($1::text[])`);
@@ -71,7 +73,7 @@ export async function listPoliceStations(districts: string[]): Promise<string[]>
 export async function listSelectionPool(ranks: string[], districts: string[], includeAllotted: boolean, force?: string, stations: string[] = []): Promise<DeploymentOfficer[]> {
   const params: unknown[] = [ranks.map(rank => rank.toUpperCase())];
   const where = [
-    "pass_type = 'POLICE_FORCE'",
+    "pass_type = 'POLICE_FORCE'", projectSql(),
     "status <> 'REVOKED'",
     'UPPER(rank) = ANY($1::text[])',
   ];
@@ -111,10 +113,10 @@ export async function allotOfficers(input: AllotmentInput, actor: SessionUser): 
   return withTransaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(6102028)');
     const batch = await client.query<{ id: string }>(
-      `INSERT INTO deployment_batches (created_by, rank_group, districts, requested_count, allotted_count, composition, police_zone, police_sector_number)
-       VALUES ($1, $2, $3, $4, 0, $5, $6, $7) RETURNING id`,
+      `INSERT INTO deployment_batches (created_by, rank_group, districts, requested_count, allotted_count, composition, police_zone, police_sector_number, project_id)
+       VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8) RETURNING id`,
       [actor.email, input.rankGroup, JSON.stringify(input.districts), Math.max(1, input.requestedCount),
-        JSON.stringify(input.composition ?? {}), input.zone, input.sectorNumber],
+        JSON.stringify(input.composition ?? {}), input.zone, input.sectorNumber, requireProjectId()],
     );
     const batchId = batch.rows[0].id;
     const updated = await client.query<{ id: string; pass_number: string; office_id: string | null }>(
@@ -128,7 +130,7 @@ export async function allotOfficers(input: AllotmentInput, actor: SessionUser): 
               deployment_batch_id = $5,
               distribution_status = CASE WHEN distribution_status = 'COLLECTED' OR collected_by_officer THEN distribution_status ELSE 'ASSIGNED' END,
               updated_at = NOW()
-        WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND status <> 'REVOKED'
+        WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED'
         RETURNING id, pass_number, office_id`,
       [input.passIds, input.zone, input.sectorNumber, input.sectorName, batchId],
     );
@@ -159,7 +161,7 @@ function scopeCondition(actor: SessionUser, params: unknown[]): string {
 /** Officers allotted inside the given zone (and optionally sector) that the actor may manage. */
 export async function listAllottedOfficers(actor: SessionUser, zone: string, sectorNumber?: string): Promise<DeploymentOfficer[]> {
   const params: unknown[] = [zone];
-  const where = ["pass_type = 'POLICE_FORCE'", "status <> 'REVOKED'", 'police_zone = $1'];
+  const where = ["pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'", 'police_zone = $1'];
   if (sectorNumber) {
     params.push(sectorNumber);
     where.push(`police_sector_number = $${params.length}`);
@@ -200,7 +202,7 @@ export async function assignDutyPoint(input: PointAssignmentInput, actor: Sessio
               police_point_name = $6,
               distribution_status = CASE WHEN distribution_status = 'COLLECTED' OR collected_by_officer THEN distribution_status ELSE 'ASSIGNED' END,
               updated_at = NOW()
-        WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND police_zone = $2
+        WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND ${projectSql()} AND police_zone = $2
           AND ($7::boolean OR police_sector_number = $3)
           AND ${scope}
         RETURNING id, pass_number, office_id`,
@@ -226,6 +228,10 @@ export interface PoliceExportFilters {
   /** Zone / sector / sub-sector officer scope: rows must fall in one of these (sector null = whole zone). */
   scopePairs?: { zone: string; sector: string | null; subSector?: string | null }[];
   sectorNumber?: string;
+  /** Officers in this sub-sector of the sector (police_sector_name). */
+  subSector?: string;
+  /** Officers on this duty point. */
+  pointCode?: string;
   /** Limit to these sectors (zone/sector officers without a whole-zone scope). */
   sectorNumbers?: string[];
   districts: string[];
@@ -242,10 +248,12 @@ export interface PoliceExportRow extends DeploymentOfficer {
 /** Police officers matching any combination of zone, sector, districts, ranks and duty state. */
 export async function listOfficersForExport(filters: PoliceExportFilters, limit = 20000): Promise<{ total: number; rows: PoliceExportRow[] }> {
   const params: unknown[] = [];
-  const where = ["pass_type = 'POLICE_FORCE'", "status <> 'REVOKED'"];
+  const where = ["pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'"];
   const add = (clause: string, value: unknown) => { params.push(value); where.push(clause.replaceAll('?', `$${params.length}`)); };
   if (filters.zone) add('police_zone = ?', filters.zone);
   if (filters.zones?.length) add('police_zone = ANY(?::text[])', filters.zones);
+  if (filters.subSector) add('police_sector_name = ?', filters.subSector);
+  if (filters.pointCode) add('police_point_code = ?', filters.pointCode);
   if (filters.scopePairs?.length) {
     const parts = filters.scopePairs.map(pair => {
       params.push(pair.zone);
@@ -284,7 +292,7 @@ export async function sectorRankCounts(zone: string, sectorNumber: string): Prom
   const res = await query<{ rank: string | null; sector_name: string | null; count: string }>(
     `SELECT COALESCE(rank, '') AS rank, police_sector_name AS sector_name, COUNT(*)::text AS count
        FROM passes
-      WHERE pass_type = 'POLICE_FORCE' AND status <> 'REVOKED' AND police_zone = $1 AND police_sector_number = $2
+      WHERE pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED' AND police_zone = $1 AND police_sector_number = $2
       GROUP BY rank, police_sector_name`,
     [zone, sectorNumber],
   );
@@ -306,7 +314,7 @@ export async function unallotOfficers(passIds: string[], actor: SessionUser): Pr
          SELECT id, police_zone, police_sector_number, police_sector_name, police_point_name,
                 (printed_count > 0 OR status IN ('PRINTED', 'ISSUED')) AS was_printed
            FROM passes
-          WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE'
+          WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND ${projectSql()}
             AND NULLIF(BTRIM(police_zone), '') IS NOT NULL AND ${scope}
           FOR UPDATE
        )

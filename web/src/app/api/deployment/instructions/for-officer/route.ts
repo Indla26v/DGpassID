@@ -6,6 +6,8 @@ import { query } from '@/infrastructure/db/pool';
 import { listInstructions } from '@/modules/deployment/instructions.repository';
 import { deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { intersectScopes } from '@/core/domain/duty-passport';
+import { withProject } from '@/modules/projects/project-context';
+import { projectSql } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -13,7 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Active duty instructions whose passport an officer gets (?id=<pass id>): the instruction covers the officer's
  * zone / sector / sub-sector and the caller may print it. Used by the Print Passport buttons.
  */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -23,7 +25,7 @@ export async function GET(req: Request) {
   if (!UUID.test(id)) return NextResponse.json({ error: 'Officer not found.' }, { status: 404 });
   try {
     const res = await query<{ police_zone: string | null; police_sector_number: string | null; police_sector_name: string | null }>(
-      "SELECT police_zone, police_sector_number, police_sector_name FROM passes WHERE id = $1 AND pass_type = 'POLICE_FORCE'",
+      `SELECT police_zone, police_sector_number, police_sector_name FROM passes WHERE id = $1 AND pass_type = 'POLICE_FORCE' AND ${projectSql()}`,
       [id],
     );
     const officer = res.rows[0];
@@ -49,3 +51,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Could not look up the duty instructions.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);

@@ -7,6 +7,7 @@ import {
 import { services } from '@/core/services/service-container';
 import { query } from '@/infrastructure/db/pool';
 import { authorizeRequest } from '@/lib/auth/session-helper';
+import { projectSql, withProject } from '@/modules/projects/project-context';
 
 const action = 'POLICE_PERSONNEL_IMPORT';
 
@@ -37,14 +38,14 @@ function isRowList(value: unknown, limit: number): value is number[] {
     value.every(row => Number.isInteger(row) && row >= 2 && row <= 1_048_576);
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const { user, errorResponse } = await authorizeRequest(req, ['ADMIN']);
   if (errorResponse) return errorResponse;
   if (!canImportDistrictProforma(user)) return NextResponse.json({ error: 'Access denied.' }, { status: 403 });
 
   try {
     const { rows } = await query<{ id: number; created_at: string; performed_by: string; details: string }>(
-      'SELECT id, created_at, performed_by, details FROM audit_logs WHERE action = $1 ORDER BY created_at DESC, id DESC LIMIT 100',
+      `SELECT id, created_at, performed_by, details FROM audit_logs WHERE action = $1 AND ${projectSql()} ORDER BY created_at DESC, id DESC LIMIT 100`,
       [action],
     );
     const history: PersonnelImportHistoryEntry[] = rows.map(row => ({
@@ -59,7 +60,7 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const { user, errorResponse } = await authorizeRequest(req, ['ADMIN']);
   if (errorResponse) return errorResponse;
   if (!canImportDistrictProforma(user)) return NextResponse.json({ error: 'Access denied.' }, { status: 403 });
@@ -116,7 +117,7 @@ export async function POST(req: Request) {
  * After held-back rows are corrected and imported from Re-review: { id, importedRows: [sheet rows], pending: [rows still
  * held back, with updated details], created, updated }. Updates that history entry's counts and remaining rows.
  */
-export async function PATCH(req: Request) {
+async function handlePATCH(req: Request) {
   const { user, errorResponse } = await authorizeRequest(req, ['ADMIN']);
   if (errorResponse) return errorResponse;
   if (!canImportDistrictProforma(user)) return NextResponse.json({ error: 'Access denied.' }, { status: 403 });
@@ -126,7 +127,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: 'Invalid review update.' }, { status: 400 });
   }
   try {
-    const { rows } = await query<{ details: string }>('SELECT details FROM audit_logs WHERE id = $1 AND action = $2', [id, action]);
+    const { rows } = await query<{ details: string }>(`SELECT details FROM audit_logs WHERE id = $1 AND action = $2 AND ${projectSql()}`, [id, action]);
     if (!rows[0]) return NextResponse.json({ error: 'Import history entry not found.' }, { status: 404 });
     const summary = JSON.parse(rows[0].details) as PersonnelImportSummary;
     const before = summary.pending ?? [];
@@ -153,9 +154,37 @@ export async function PATCH(req: Request) {
     summary.updated += body.updated;
     summary.needsReview = Math.max(0, summary.needsReview - imported.size);
     if (summary.resume) summary.resume.importedRows = [...new Set([...summary.resume.importedRows, ...imported])];
-    await query('UPDATE audit_logs SET details = $1 WHERE id = $2 AND action = $3', [JSON.stringify(summary), id, action]);
+    await query(`UPDATE audit_logs SET details = $1 WHERE id = $2 AND action = $3 AND ${projectSql()}`, [JSON.stringify(summary), id, action]);
     return NextResponse.json({ saved: true, entry: summary });
   } catch {
     return NextResponse.json({ error: 'Could not update import history.' }, { status: 500 });
   }
 }
+
+/**
+ * DELETE ?id=…  Removes an entry from the import history. The officers it imported stay; the audit record is kept
+ * (marked as removed) so the import can still be traced.
+ */
+async function handleDELETE(req: Request) {
+  const { user, errorResponse } = await authorizeRequest(req, ['ADMIN']);
+  if (errorResponse) return errorResponse;
+  if (!canImportDistrictProforma(user)) return NextResponse.json({ error: 'Access denied.' }, { status: 403 });
+  const id = Number(new URL(req.url).searchParams.get('id'));
+  if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'Import history entry not found.' }, { status: 404 });
+  const { rows } = await query<{ details: string }>(
+    `UPDATE audit_logs SET action = 'POLICE_PERSONNEL_IMPORT_REMOVED'
+      WHERE id = $1 AND action = $2 AND ${projectSql()} RETURNING details`, [id, action]);
+  if (!rows[0]) return NextResponse.json({ error: 'Import history entry not found.' }, { status: 404 });
+  let filename = '';
+  try { filename = String(JSON.parse(rows[0].details)?.filename ?? ''); } catch { /* older entries */ }
+  await services.auditRepository.createLog({
+    action: 'POLICE_IMPORT_HISTORY_REMOVED', performed_by: user.email, user_role: user.role,
+    details: `Removed import history entry ${id}${filename ? ` (${filename.slice(0, 200)})` : ''}; the officers it imported were not changed.`,
+  });
+  return NextResponse.json({ success: true });
+}
+
+export const GET = withProject(handleGET);
+export const DELETE = withProject(handleDELETE);
+export const POST = withProject(handlePOST);
+export const PATCH = withProject(handlePATCH);

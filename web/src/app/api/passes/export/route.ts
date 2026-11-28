@@ -1,8 +1,9 @@
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { services } from '@/core/services/service-container';
 import { canAccessOffice, isOfficeId, managesAccounts, OFFICES } from '@/core/domain/offices';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -101,3 +102,5 @@ export async function GET(req: Request) {
     },
   });
 }
+
+export const GET = withProject(handleGET, { guardWrites: false });

@@ -19,6 +19,7 @@ import {
   GovtIdType,
 } from '@/core/domain/types/pass-status.enum';
 import { X, Edit3, Camera, AlertCircle, CheckCircle } from 'lucide-react';
+import { CustomSelect } from '../common/CustomSelect';
 
 interface PrintTeamEditModalProps {
   pass: PassEntity | null;
@@ -291,17 +292,8 @@ const PrintTeamEditModalContent: React.FC<Omit<PrintTeamEditModalProps, 'pass'> 
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     External Department
                   </label>
-                  <select
-                    value={selectedExternalDept}
-                    onChange={(e) => setSelectedExternalDept(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
-                  >
-                    {externalDepartments.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
+                  <CustomSelect ariaLabel="External department" placeholder="Select a department" searchable value={selectedExternalDept}
+                    onChange={setSelectedExternalDept} options={externalDepartments.map(dept => ({ value: dept, label: dept }))} />
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -311,17 +303,8 @@ const PrintTeamEditModalContent: React.FC<Omit<PrintTeamEditModalProps, 'pass'> 
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Staff / Personnel Category
                     </label>
-                    <select
-                      value={selectedStaffRole}
-                      onChange={(e) => setSelectedStaffRole(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
-                    >
-                      {internalStaffRoles.map((role) => (
-                        <option key={role} value={role}>
-                          {role}
-                        </option>
-                      ))}
-                    </select>
+                    <CustomSelect ariaLabel="Staff / personnel role" placeholder="Select a staff role" searchable value={selectedStaffRole}
+                    onChange={setSelectedStaffRole} options={internalStaffRoles.map(role => ({ value: role, label: role }))} />
                   </div>
                 </div>
               )}
@@ -373,17 +356,8 @@ const PrintTeamEditModalContent: React.FC<Omit<PrintTeamEditModalProps, 'pass'> 
                     Govt ID Type &amp; Number *
                   </label>
                   <div className="grid grid-cols-5 gap-1.5">
-                    <select
-                      value={govtIdType}
-                      onChange={(e) => setGovtIdType(e.target.value as GovtIdType)}
-                      className="col-span-2 px-2 py-2 text-xs rounded-xl border border-slate-300 bg-white"
-                    >
-                      <option value="Aadhaar">Aadhaar</option>
-                      <option value="Institute ID">Official ID</option>
-                      <option value="Voter ID">Voter ID</option>
-                      <option value="PAN Card">PAN Card</option>
-                      <option value="Driving License">DL</option>
-                    </select>
+                    <div className="col-span-2"><CustomSelect ariaLabel="Govt. ID type" value={govtIdType} onChange={value => setGovtIdType(value as GovtIdType)}
+                    options={[{ value: 'Aadhaar', label: 'Aadhaar' }, { value: 'Institute ID', label: 'Official ID' }, { value: 'Voter ID', label: 'Voter ID' }, { value: 'PAN Card', label: 'PAN Card' }, { value: 'Driving License', label: 'DL' }]} /></div>
                     <input
                       type="text"
                       value={govtIdNumber}

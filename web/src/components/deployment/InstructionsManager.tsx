@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Ban, FileText, IdCard, Pencil, Plus, Send } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
+import { ActionsMenu } from '../common/ActionsMenu';
 import { describeTargets } from '@/core/domain/duty-instructions';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
 import { InstructionEditorDialog } from './InstructionEditorDialog';
@@ -87,26 +88,24 @@ export function InstructionsManager() {
                     {item.version > 1 && item.revision_note ? ` · "${item.revision_note}"` : ''}
                   </span>
                 </button>
-                <span className="flex flex-wrap gap-1.5">
-                  <a href={`/api/deployment/instructions/${item.id}/pdf`} target="_blank" rel="noopener"
-                    className="inline-flex min-h-8 items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    <FileText aria-hidden="true" className="size-3.5" /> PDF
-                  </a>
-                  {active && (
-                    <>
-                      <PillButton type="button" size="sm" variant="outline" icon={<IdCard aria-hidden="true" className="size-3.5" />} onClick={() => setPassports(item)}>Duty passports</PillButton>
-                      <PillButton type="button" size="sm" variant="outline" icon={<Pencil aria-hidden="true" className="size-3.5" />} onClick={() => { setNotice(''); setEditing(item); }}>Edit</PillButton>
-                      {confirmWithdraw === item.id ? (
-                        <>
-                          <PillButton type="button" size="sm" variant="danger" onClick={() => withdraw(item.id)}>Confirm withdraw</PillButton>
-                          <PillButton type="button" size="sm" variant="ghost" onClick={() => setConfirmWithdraw(null)}>Keep</PillButton>
-                        </>
-                      ) : (
-                        <PillButton type="button" size="sm" variant="ghost" icon={<Ban aria-hidden="true" className="size-3.5" />} onClick={() => setConfirmWithdraw(item.id)}>Withdraw</PillButton>
-                      )}
-                    </>
-                  )}
-                </span>
+                {/* One menu for the instruction's actions; withdrawing asks first. */}
+                {confirmWithdraw === item.id ? (
+                  <span role="alertdialog" aria-label="Confirm withdrawing the instruction" className="flex flex-wrap items-center gap-1.5 rounded-full bg-rose-50 py-1 pl-3 pr-1 text-xs text-rose-900">
+                    Withdraw it? Zone logins stop seeing it.
+                    <PillButton type="button" size="sm" variant="danger" onClick={() => withdraw(item.id)}>Withdraw</PillButton>
+                    <PillButton type="button" size="sm" variant="ghost" onClick={() => setConfirmWithdraw(null)}>Keep</PillButton>
+                  </span>
+                ) : (
+                  <ActionsMenu text="Actions" label={`Actions for ${item.title}`} items={[
+                    { label: 'Open PDF', icon: <FileText aria-hidden="true" className="size-4 text-slate-500" />,
+                      onSelect: () => window.open(`/api/deployment/instructions/${item.id}/pdf`, '_blank', 'noopener') },
+                    ...(active ? [
+                      { label: 'Duty passports', icon: <IdCard aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => setPassports(item) },
+                      { label: 'Edit', icon: <Pencil aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => { setNotice(''); setEditing(item); } },
+                      { label: 'Withdraw', icon: <Ban aria-hidden="true" className="size-4" />, onSelect: () => setConfirmWithdraw(item.id), danger: true },
+                    ] : []),
+                  ]} />
+                )}
               </div>
               {open === item.id && (
                 <div className="mt-3 rounded-2xl border border-slate-100 p-3">

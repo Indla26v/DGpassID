@@ -1,25 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { setCustomDutyPoints, type DutyPoint } from '@/core/domain/police-zones';
+import { useMemo } from 'react';
+import { allDutyPoints } from '@/core/domain/police-zones';
+import { useScheme } from '../projects/SchemeProvider';
 
 /**
- * Loads the duty points added in the app and makes dutyPointsFor / findDutyPoint include them.
- * `version` changes after each load so screens re-read their point lists; `reload` fetches again.
+ * Duty points added in the app. They are part of the project's scheme, so dutyPointsFor / findDutyPoint
+ * already include them; `reload` fetches the scheme again after adding or removing one and `version`
+ * changes so screens re-read their point lists.
  */
 export function useCustomDutyPoints() {
-  const [version, setVersion] = useState(0);
-  const [points, setPoints] = useState<DutyPoint[]>([]);
-  const reload = useCallback(async () => {
-    try {
-      const response = await fetch('/api/deployment/points', { cache: 'no-store' });
-      if (!response.ok) return;
-      const data = await response.json();
-      setCustomDutyPoints(data.points);
-      setPoints(data.points);
-      setVersion(value => value + 1);
-    } catch { /* the scheme's points still work */ }
-  }, []);
-  useEffect(() => { void reload(); }, [reload]);
+  const { version, reload } = useScheme();
+  const points = useMemo(() => allDutyPoints().filter(point => point.custom), [version]); // eslint-disable-line react-hooks/exhaustive-deps
   return { version, points, reload };
 }

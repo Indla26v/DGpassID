@@ -1,10 +1,10 @@
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { RANK_GROUPS } from '@/core/domain/ranks';
 import type { RecipientFilters } from './messaging.repository';
 
 /** Validates recipient filters from a request body; returns an error message instead when invalid. */
 export function parseRecipientFilters(body: Record<string, unknown>): RecipientFilters | string {
-  const zone = body.zone ? POLICE_BANDOBUSHT_ZONES.find(item => item.name === body.zone) : undefined;
+  const zone = body.zone ? policeZones().find(item => item.name === body.zone) : undefined;
   if (body.zone && !zone) return 'Choose a zone from the scheme.';
   const sector = body.sectorNumber ? zone?.sectors.find(item => item.number === body.sectorNumber) : undefined;
   if (body.sectorNumber && !sector) return 'Choose a sector inside the zone.';

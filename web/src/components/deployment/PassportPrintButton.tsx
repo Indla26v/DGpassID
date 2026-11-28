@@ -91,3 +91,51 @@ export function PassportPrintButton({ passId, assigned, className, compact = fal
     </div>
   );
 }
+
+/**
+ * The same passport printing for a menu item: start(passId, assigned) opens the PDF, or shows the choice of
+ * instructions / the reason in `panel` (render it once on the page).
+ */
+export function usePassportPrint() {
+  const [state, setState] = useState<{ passId: string; choices?: OfficerInstruction[]; message?: string } | null>(null);
+
+  const start = async (passId: string, assigned: boolean) => {
+    if (!assigned) { setState({ passId, message: 'Allot this officer to a zone and sector first.' }); return; }
+    const tab = window.open('', '_blank');
+    try {
+      const response = await fetch(`/api/deployment/instructions/for-officer?id=${encodeURIComponent(passId)}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not look up the duty instructions.');
+      const found: OfficerInstruction[] = data.instructions ?? [];
+      if (found.length === 1 && tab) { tab.location.href = passportUrl(found[0].id, passId); return; }
+      tab?.close();
+      setState(found.length ? { passId, choices: found } : { passId, message: data.reason || 'No duty instruction covers this officer yet.' });
+    } catch (error) {
+      tab?.close();
+      setState({ passId, message: error instanceof Error ? error.message : 'Could not look up the duty instructions.' });
+    }
+  };
+
+  const panel = state ? (
+    <div role="dialog" aria-label="Duty passport" className="fixed inset-x-3 bottom-4 z-[80] mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-3 text-left text-xs shadow-2xl">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-semibold text-slate-700">{state.message ?? 'Print the passport for which instruction?'}</p>
+        <button type="button" onClick={() => setState(null)} className="rounded-full px-2 py-0.5 font-semibold text-slate-500 hover:bg-slate-100">Close</button>
+      </div>
+      {state.choices && (
+        <ul className="mt-1.5 space-y-1">
+          {state.choices.map(item => (
+            <li key={item.id}>
+              <a href={passportUrl(item.id, state.passId)} target="_blank" rel="noopener noreferrer" onClick={() => setState(null)}
+                className="block rounded-lg px-2 py-1.5 font-medium text-police-navy hover:bg-slate-100">
+                {item.title} <span className="text-slate-500">· v{item.version}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  ) : null;
+
+  return { start, panel };
+}

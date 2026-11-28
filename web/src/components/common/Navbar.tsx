@@ -1,11 +1,13 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { HeaderLogo } from './HeaderLogo';
 import { AppLogo } from './AppLogo';
-import { LayoutDashboard, ShieldCheck, Building2, Printer, History, LogOut, Settings } from 'lucide-react';
+import { LayoutDashboard, ShieldCheck, Building2, Printer, History, LogOut, Settings, KeyRound } from 'lucide-react';
+import { ChangePasswordDialog } from '../admin/AccountDialogs';
 import { OFFICES, isSubdivisionUser } from '@/core/domain/offices';
 import { useAuth } from '@/auth/AuthProvider';
+import { ProjectTitle } from '../projects/ProjectTitle';
 
 export type ActivePortal = 'dashboard' | 'police' | 'deployment' | 'admin' | 'print' | 'administration';
 
@@ -21,6 +23,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuditLogs,
 }) => {
   const { user, signOut } = useAuth();
+  const [changingPassword, setChangingPassword] = useState(false);
   const isSubdiv = isSubdivisionUser(user);
 
   const navItems = [
@@ -42,9 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <p className="mb-0.5 text-base font-extrabold uppercase leading-tight tracking-[0.08em] text-white sm:text-[22px]">
               Tirupati District Police
             </p>
-            <h1 className="text-sm font-semibold tracking-tight sm:text-lg">
-              61st All India DGPs / IGPs Conference <span className="text-slate-300">2026</span><span className="text-slate-300"> · IISER Tirupati</span>
-            </h1>
+            <ProjectTitle />
           </div>
         </div>
         <div className="hidden shrink-0 items-center gap-3 md:flex">
@@ -93,6 +94,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
             <button
               type="button"
+              onClick={() => setChangingPassword(true)}
+              className="flex min-h-9 items-center gap-1.5 operations-action px-2.5 text-xs text-slate-300 hover:bg-[#8B1A1A]/75 hover:text-white"
+              title="Change your password"
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Password</span>
+              <span className="sr-only sm:hidden">Change password</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 signOut();
               }}
@@ -104,6 +115,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
       </div>
+      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
     </header>
   );
 };

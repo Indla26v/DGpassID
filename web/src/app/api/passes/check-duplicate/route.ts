@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { canAccessOffice, DUPLICATE_OUTSIDE_OFFICE } from '@/core/domain/offices';
 import { authorizeRequest } from '@/lib/auth/session-helper';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM']);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -45,3 +46,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Failed to check duplicates.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET, { guardWrites: false });

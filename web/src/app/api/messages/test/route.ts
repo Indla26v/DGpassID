@@ -4,9 +4,10 @@ import { services } from '@/core/services/service-container';
 import { getMessageSettings, prepareRecipients } from '@/modules/messaging/messaging.repository';
 import { buildVariables, normalizeIndianMobile, render, SAMPLE_VALUES, toDltTemplate } from '@/modules/messaging/template';
 import { sendDltSms, smsConfig } from '@/modules/messaging/sms.client';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP only: sends the SMS once to a number the SP types, filled with a sample officer's details. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   try {
@@ -34,3 +35,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not send the test message.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

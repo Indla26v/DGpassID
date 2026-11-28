@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { validateMobile, validateGovernmentId } from '@/lib/identity-validation';
+import { withProject } from '@/modules/projects/project-context';
 
 const EDITABLE_FIELDS = [
   'full_name',
@@ -49,11 +50,11 @@ const ADMIN_EXTRA_FIELDS = [
   'has_official_seal',
 ];
 
-export async function GET(
+async function handleGET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT']);
+  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await params;
@@ -65,11 +66,11 @@ export async function GET(
   return NextResponse.json(pass, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-export async function PUT(
+async function handlePUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT']);
+  const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await params;
@@ -81,11 +82,29 @@ export async function PUT(
   try {
     const body = await req.json();
     const isAdmin = auth.user.role === 'ADMIN';
+    // Zone / sector logins edit officer details, not the posting; posting fields that are unchanged are dropped.
+    if (auth.user.role === 'BANDOBAST_OFFICER') {
+      if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+      const POSTING = ['police_zone', 'police_sector_number', 'police_sector_name', 'police_custom_sector', 'security_component', 'police_point_code', 'police_point_name'];
+      for (const key of POSTING) {
+        if (!(key in body)) continue;
+        const current = (existing as unknown as Record<string, unknown>)[key] ?? null;
+        if ((body[key] ?? null) !== current) {
+          return NextResponse.json({ error: 'Change postings in Duty Points or on the Zone Board.' }, { status: 403 });
+        }
+        delete body[key];
+      }
+      const OFFICER_DETAILS = new Set(['full_name', 'rank', 'designation_or_trade', 'police_id_number', 'police_unit_district', 'police_station',
+        'date_of_birth', 'mobile_number', 'govt_id_type', 'govt_id_number', 'photo_url']);
+      if (!Object.keys(body).length || Object.keys(body).some(key => !OFFICER_DETAILS.has(key))) {
+        return NextResponse.json({ error: 'Zone / sector logins may edit only the officer’s details and photo.' }, { status: 403 });
+      }
+    }
     if (auth.user.role === 'POLICE_PRINT' && (
       !body || Object.keys(body).length !== 1 || typeof body.photo_url !== 'string' ||
       body.photo_url.length > 2_000_000 || !/^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(body.photo_url)
     )) {
-      return NextResponse.json({ error: 'Police print operators may only upload a badge photograph.' }, { status: 403 });
+      return NextResponse.json({ error: 'Police print logins may only upload a badge photograph.' }, { status: 403 });
     }
 
     const allowedCounterFields = new Set([
@@ -134,7 +153,8 @@ export async function PUT(
 
     const checkGovtType = (sanitized.govt_id_type as string) || existing.govt_id_type;
     const checkGovtNum = (sanitized.govt_id_number as string) || existing.govt_id_number;
-    if (sanitized.govt_id_type || sanitized.govt_id_number) {
+    // A blank ID number is allowed (e.g. an officer whose Aadhaar is not known yet); a typed one must be valid.
+    if ((sanitized.govt_id_type || sanitized.govt_id_number) && String(checkGovtNum ?? '').trim()) {
       validateGovernmentId(checkGovtType, checkGovtNum);
     }
 
@@ -147,7 +167,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function handleDELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -164,4 +184,7 @@ export async function DELETE(
   }
 }
 
+export const GET = withProject(handleGET, { guardWrites: false });
+export const PUT = withProject(handlePUT, { guardWrites: false });
+export const DELETE = withProject(handleDELETE, { guardWrites: false });
 export const PATCH = PUT;

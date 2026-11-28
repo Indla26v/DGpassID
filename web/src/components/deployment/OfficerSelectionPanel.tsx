@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, Shuffle, Send, UserPlus } from 'lucide-react';
+import { ArrowLeft, RotateCcw, Search, Shuffle, Send, Undo2, UserPlus } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
 import { MultiSelectDropdown } from '../common/MultiSelectDropdown';
 import { usePoliceStations } from '../police/usePoliceStations';
 import { stationKey, stationsOfDistrict } from '@/core/domain/police-stations';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { AP_DISTRICTS, POLICE_SPECIAL_UNITS } from '@/core/domain/districts';
 import { ASI_HC_GROUP, displayRank, FORCE_CATEGORIES, FORCE_LABELS, rankGroupOf, RANK_GROUPS } from '@/core/domain/ranks';
 import { ageBand, asiHcTargets, compositionOf } from '@/modules/deployment/selection';
@@ -64,6 +64,10 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
   const [autoSelection, setAutoSelection] = useState<AutoSelection | null>(null);
   const [officerQuery, setOfficerQuery] = useState('');
   const [showOnly, setShowOnly] = useState<'all' | 'selected'>('all');
+  // Ticks before the last Auto-select, so it can be undone.
+  const [beforeAuto, setBeforeAuto] = useState<Set<string> | null>(null);
+  // Re-sorts the "Ticked" view (ticked first) only when asked, not on every tick.
+  const [orderKey, setOrderKey] = useState(0);
   const [page, setPage] = useState(0);
 
   // Allotment popup: which officers, and the last zone/sector used (pre-filled next time).
@@ -121,6 +125,7 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
   useEffect(() => {
     setAutoSelection(null);
     setSelected(new Set());
+    setBeforeAuto(null);
     setShowOnly('all');
     setPage(0);
   }, [rankGroup, districts, stations, force]);
@@ -144,13 +149,17 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
     [isAsiHc, requested],
   );
 
-  const visibleOfficers = useMemo(() => {
+  // "Ticked" view: the ticked officers first, then everyone not selected below them, to add or swap in.
+  const { visibleOfficers, tickedShown } = useMemo(() => {
     const query = officerQuery.trim().toLowerCase();
-    return pool
-      .filter(officer => showOnly === 'all' || selected.has(officer.id))
-      .filter(officer => !query || [officer.full_name, officer.police_id_number, officer.district, officer.mobile_number, officer.rank]
-        .some(value => (value ?? '').toLowerCase().includes(query)));
-  }, [pool, selected, showOnly, officerQuery]);
+    const matching = pool.filter(officer => !query || [officer.full_name, officer.police_id_number, officer.district, officer.mobile_number, officer.rank]
+      .some(value => (value ?? '').toLowerCase().includes(query)));
+    if (showOnly === 'all') return { visibleOfficers: matching, tickedShown: -1 };
+    const ticked = matching.filter(officer => selected.has(officer.id));
+    return { visibleOfficers: [...ticked, ...matching.filter(officer => !selected.has(officer.id))], tickedShown: ticked.length };
+    // The order is set when the view opens or the search changes, so rows do not jump while ticking.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pool, showOnly, officerQuery, orderKey]);
   const pageCount = Math.max(1, Math.ceil(visibleOfficers.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const pageOfficers = visibleOfficers.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
@@ -165,6 +174,7 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
   });
 
   const runAutoSelect = async () => {
+    const previous = new Set(selected);
     setBusy('select');
     setError('');
     setNotice('');
@@ -172,14 +182,16 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
       const response = await fetch('/api/deployment/selection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rankGroup, districts, stations, force, count: requested, includeAllotted }),
+        body: JSON.stringify({ rankGroup, districts, stations, force, count: requested, includeAllotted, keepIds: [...selected] }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not select officers.');
       setPool(data.pool);
       setSelected(new Set(data.selectedIds));
+      setBeforeAuto(previous);
       setAutoSelection({ requested: data.requested, shortfall: data.shortfall, notes: data.notes });
       setShowOnly('selected');
+      setOrderKey(key => key + 1);
       setPage(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not select officers.');
@@ -189,7 +201,7 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
   };
 
   const allot = useCallback(async (passIds: string[], zoneName: string, sectorNumber: string, subSector = '') => {
-    const toZone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName);
+    const toZone = policeZones().find(item => item.name === zoneName);
     const toSector = toZone?.sectors.find(item => item.number === sectorNumber);
     if (!toZone || !toSector || !passIds.length) return;
     setBusy('allot');
@@ -281,11 +293,23 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
           <input type="search" value={officerQuery} onChange={event => { setOfficerQuery(event.target.value); setPage(0); }}
             placeholder="Search name, ID, district or mobile" className="operations-input bg-white pl-9 pr-3" />
         </label>
+        <PillButton type="button" size="sm" variant="outline"
+          disabled={!(rankGroup || force || districts.length || stations.length || officerQuery || includeAllotted)}
+          icon={<RotateCcw aria-hidden="true" className="size-3.5" />} title="Back to all ranks, forces, districts and stations"
+          onClick={() => {
+            setRankGroup('');
+            setForce('');
+            setDistricts([]);
+            setStations([]);
+            setOfficerQuery('');
+            setIncludeAllotted(false);
+            setPage(0);
+          }}>Clear filters</PillButton>
         <div role="group" aria-label="Officers shown" className="flex gap-1">
           <PillButton type="button" size="sm" variant={showOnly === 'all' ? 'secondary' : 'outline'} aria-pressed={showOnly === 'all'}
             onClick={() => { setShowOnly('all'); setPage(0); }}>All</PillButton>
           <PillButton type="button" size="sm" variant={showOnly === 'selected' ? 'secondary' : 'outline'} aria-pressed={showOnly === 'selected'}
-            disabled={!selected.size} onClick={() => { setShowOnly('selected'); setPage(0); }}>
+            disabled={!selected.size} onClick={() => { setShowOnly('selected'); setOrderKey(key => key + 1); setPage(0); }}>
             Ticked{selected.size ? ` (${selected.size}${autoSelection ? `/${autoSelection.requested}` : ''})` : ''}
           </PillButton>
         </div>
@@ -360,6 +384,25 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
 
+      {showOnly === 'selected' && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          <PillButton type="button" size="sm" variant="outline" icon={<ArrowLeft aria-hidden="true" className="size-3.5" />}
+            onClick={() => { setShowOnly('all'); setPage(0); }}>Back to all officers</PillButton>
+          {beforeAuto && (
+            <PillButton type="button" size="sm" variant="ghost" icon={<Undo2 aria-hidden="true" className="size-3.5" />}
+              onClick={() => {
+                setSelected(new Set(beforeAuto));
+                setBeforeAuto(null);
+                setAutoSelection(null);
+                setShowOnly(beforeAuto.size ? 'selected' : 'all');
+                setOrderKey(key => key + 1);
+                setPage(0);
+              }}>Undo auto-select</PillButton>
+          )}
+          <span>Ticked officers are listed first; untick one and tick another from the list below to swap.</span>
+        </div>
+      )}
+
       <div role="region" aria-label="Officers" tabIndex={0} className="max-h-[34rem] overflow-auto rounded-2xl border border-slate-200">
         <table className="w-full min-w-[680px] text-left text-xs">
           <thead className="sticky top-0 z-10 bg-slate-50">
@@ -378,10 +421,19 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
             </tr>
           </thead>
           <tbody className={`divide-y divide-slate-100 ${poolLoading ? 'opacity-60' : ''}`}>
-            {pageOfficers.map(officer => {
+            {pageOfficers.map((officer, index) => {
               const band = ageBand(officer.age, cutoff);
+              const startsOthers = tickedShown >= 0 && currentPage * PAGE_SIZE + index === tickedShown;
               return (
-                <tr key={officer.id} className={selected.has(officer.id) ? 'bg-rose-50/40' : 'hover:bg-slate-50'}>
+                <React.Fragment key={officer.id}>
+                {startsOthers && (
+                  <tr className="bg-slate-100">
+                    <td colSpan={7} className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                      Not selected ({(visibleOfficers.length - tickedShown).toLocaleString()}): tick to add or swap in
+                    </td>
+                  </tr>
+                )}
+                <tr className={selected.has(officer.id) ? 'bg-rose-50/40' : 'hover:bg-slate-50'}>
                   <td className="px-2 py-1">
                     <input type="checkbox" aria-label={`Tick ${officer.full_name}`} checked={selected.has(officer.id)}
                       className="size-4 accent-police-crimson"
@@ -415,6 +467,7 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
                     </PillButton>
                   </td>
                 </tr>
+                </React.Fragment>
               );
             })}
             {!pageOfficers.length && (

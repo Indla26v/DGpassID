@@ -4,15 +4,16 @@ import { createCampaign, getMessageSettings, listCampaigns, prepareRecipients } 
 import { parseRecipientFilters } from '@/modules/messaging/filters';
 import { toDltTemplate } from '@/modules/messaging/template';
 import { smsConfig } from '@/modules/messaging/sms.client';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   return NextResponse.json({ campaigns: await listCampaigns() });
 }
 
 /** SP only: snapshots the recipients for a send. Sending happens in batches via send-next. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   try {
@@ -45,3 +46,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not create the send.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const POST = withProject(handlePOST);

@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { describeTargets, INSTRUCTION_COLUMNS, instructionRows } from '@/core/domain/duty-instructions';
-import { istTimestamp, SECTOR_WISE_TITLE } from '@/core/domain/deployment-sheet';
+import { istTimestamp, sectorWiseTitle } from '@/core/domain/deployment-sheet';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
 
 const NAVY: [number, number, number] = [31, 73, 112];
@@ -23,7 +23,7 @@ export function instructionPdf(instruction: DutyInstruction): Uint8Array {
   };
 
   let y = 14;
-  y = text(SECTOR_WISE_TITLE, y, 13, 'bold', [15, 23, 42], 'center') + 1;
+  y = text(sectorWiseTitle(), y, 13, 'bold', [15, 23, 42], 'center') + 1;
   y = text(instruction.title, y, 12, 'bold', NAVY, 'center');
   y = text(`Issued to: ${describeTargets(instruction.targets)}`, y + 1, 9, 'normal', [71, 85, 105], 'center');
   y = text(`Version ${instruction.version}  |  ${istTimestamp(new Date(instruction.updated_at))}${instruction.version > 1 && instruction.revision_note ? `  |  Updated: ${instruction.revision_note}` : ''}`,

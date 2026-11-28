@@ -6,8 +6,10 @@
 import { query, withTransaction } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import { SUB_SECTOR_OFFICERS, topRankOfficers, type InchargeAllotment, type SectorOfficer } from '@/core/domain/duty-passport';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { listSectorSeniors } from './passports.repository';
+import { projectSql } from '@/modules/projects/project-context';
+import { requireProjectId } from '@/modules/projects/project-context';
 
 export interface InchargeRecord extends InchargeAllotment {
   pass_id: string;
@@ -30,7 +32,7 @@ const fields = `i.zone, NULLIF(i.sector, '') AS sector, NULLIF(i.sub_sector, '')
 export async function listIncharges(zones?: string[]): Promise<InchargeRecord[]> {
   const res = await query<InchargeRecord>(
     `SELECT ${fields} FROM deployment_incharges i JOIN passes p ON p.id = i.pass_id
-      ${zones ? 'WHERE i.zone = ANY($1::text[])' : ''} ORDER BY i.zone, i.sector, i.sub_sector, i.position`,
+      WHERE ${projectSql('i')} ${zones ? 'AND i.zone = ANY($1::text[])' : ''} ORDER BY i.zone, i.sector, i.sub_sector, i.position`,
     zones ? [zones] : [],
   );
   return res.rows;
@@ -52,11 +54,12 @@ export class InchargeError extends Error {}
 type Client = Parameters<Parameters<typeof withTransaction>[0]>[0];
 
 async function writeSlot(client: Client, zone: string, sector: string, subSector: string, passIds: string[], actor: SessionUser, how: string) {
-  await client.query('DELETE FROM deployment_incharges WHERE zone = $1 AND sector = $2 AND sub_sector = $3', [zone, sector, subSector]);
+  const projectId = requireProjectId();
+  await client.query('DELETE FROM deployment_incharges WHERE project_id = $4 AND zone = $1 AND sector = $2 AND sub_sector = $3', [zone, sector, subSector, projectId]);
   for (const [index, passId] of passIds.entries()) {
     await client.query(
-      'INSERT INTO deployment_incharges (zone, sector, sub_sector, position, pass_id, assigned_by) VALUES ($1, $2, $3, $4, $5, $6)',
-      [zone, sector, subSector, index + 1, passId, actor.email],
+      'INSERT INTO deployment_incharges (zone, sector, sub_sector, position, pass_id, assigned_by, project_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [zone, sector, subSector, index + 1, passId, actor.email, projectId],
     );
   }
   if (passIds.length) {
@@ -85,7 +88,7 @@ export async function setSlotOfficers(zone: string, sector: string, subSector: s
   return withTransaction(async client => {
     if (passIds.length) {
       const { rows } = await client.query<{ id: string }>(
-        `SELECT id FROM passes WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND status <> 'REVOKED' AND police_zone = $2`,
+        `SELECT id FROM passes WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED' AND police_zone = $2`,
         [passIds, zone],
       );
       if (rows.length !== passIds.length) throw new InchargeError('Choose officers posted in this zone.');
@@ -102,7 +105,7 @@ export async function setSlotOfficers(zone: string, sector: string, subSector: s
 /** Officers of SI rank and above posted in each place ("zone|sector|sub-sector", sub-sector blank for the whole sector). */
 export async function seniorCounts(): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
-  for (const officer of await listSectorSeniors(POLICE_BANDOBUSHT_ZONES.map(zone => zone.name))) {
+  for (const officer of await listSectorSeniors(policeZones().map(zone => zone.name))) {
     const sectorKey = `${officer.zone}|${officer.sector}|`;
     counts[sectorKey] = (counts[sectorKey] ?? 0) + 1;
     if (officer.sector_name) {
@@ -114,7 +117,7 @@ export async function seniorCounts(): Promise<Record<string, number>> {
 }
 
 export async function autoAllotSubSectors(actor: SessionUser, zoneName?: string) {
-  const zones = POLICE_BANDOBUSHT_ZONES.filter(zone => !zoneName || zone.name === zoneName);
+  const zones = policeZones().filter(zone => !zoneName || zone.name === zoneName);
   const [existing, seniors] = await Promise.all([listIncharges(zones.map(zone => zone.name)), listSectorSeniors(zones.map(zone => zone.name))]);
   const taken = new Set(existing.map(row => `${row.zone}|${row.sector}|${row.sub_sector ?? ''}`));
   const plan: { zone: string; sector: string; subSector: string; officers: SectorOfficer[] }[] = [];

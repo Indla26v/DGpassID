@@ -33,26 +33,30 @@ export class PostgresUserRepository implements IUserRepository {
 
   async list(): Promise<Omit<UserEntity, 'password_hash'>[]> {
     const res = await query<Omit<UserEntity, 'password_hash'>>(
-      'SELECT id, email, name, role, office_id AS "officeId", police_print_scope AS "policePrintScope", is_active, created_at FROM app_users ORDER BY created_at ASC'
+      `SELECT u.id, u.email, u.name, u.role, u.office_id AS "officeId", u.police_print_scope AS "policePrintScope", u.is_active, u.created_at,
+              u.project_id AS "projectId", pr.name AS "projectName",
+              (SELECT MAX(a.created_at) FROM audit_logs a WHERE a.action = 'USER_SIGNED_IN' AND a.performed_by = u.email) AS "lastSignIn"
+         FROM app_users u LEFT JOIN projects pr ON pr.id = u.project_id ORDER BY u.created_at ASC`
     );
     return res.rows;
   }
 
-  async create(email: string, name: string, role: UserRole, passwordHash: string, officeId: OfficeId | null, scope: PolicePrintScope[] = []): Promise<Omit<UserEntity, 'password_hash'>> {
+  async create(email: string, name: string, role: UserRole, passwordHash: string, officeId: OfficeId | null, scope: PolicePrintScope[] = [], projectId: number | null = null): Promise<Omit<UserEntity, 'password_hash'>> {
     const normalized = email.trim().toLowerCase();
     const res = await query<Omit<UserEntity, 'password_hash'>>(
-      `INSERT INTO app_users (email, name, role, office_id, password_hash, is_active, police_print_scope)
-       VALUES ($1, $2, $3, $4, $5, true, $6)
-       RETURNING id, email, name, role, office_id AS "officeId", police_print_scope AS "policePrintScope", is_active, created_at`,
-      [normalized, name.trim(), role, officeId, passwordHash, JSON.stringify(scope)]
+      `INSERT INTO app_users (email, name, role, office_id, password_hash, is_active, police_print_scope, project_id)
+       VALUES ($1, $2, $3, $4, $5, true, $6, $7)
+       RETURNING id, email, name, role, office_id AS "officeId", police_print_scope AS "policePrintScope", is_active, created_at,
+                 project_id AS "projectId"`,
+      [normalized, name.trim(), role, officeId, passwordHash, JSON.stringify(scope), projectId]
     );
     return res.rows[0];
   }
 
-  async setPolicePrintScope(id: string, scope: PolicePrintScope[]): Promise<boolean> {
+  async setPolicePrintScope(id: string, scope: PolicePrintScope[], projectId: number): Promise<boolean> {
     const result = await query(
-      "UPDATE app_users SET police_print_scope = $2 WHERE id = $1 AND role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER')",
-      [id, JSON.stringify(scope)],
+      "UPDATE app_users SET police_print_scope = $2 WHERE id = $1 AND role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER') AND project_id = $3",
+      [id, JSON.stringify(scope), projectId],
     );
     return Boolean(result.rowCount);
   }
@@ -66,6 +70,31 @@ export class PostgresUserRepository implements IUserRepository {
       if (!result.rowCount) return false;
       if (!isActive) await client.query('DELETE FROM app_sessions WHERE user_id = $1', [id]);
       return true;
+    });
+  }
+
+  async updateDetails(id: string, details: { name: string; email: string; officeId: OfficeId | null }): Promise<boolean> {
+    const result = await query(
+      'UPDATE app_users SET name = $2, email = $3, office_id = $4 WHERE id = $1',
+      [id, details.name.trim(), details.email.trim().toLowerCase(), details.officeId],
+    );
+    return Boolean(result.rowCount);
+  }
+
+  async setPassword(id: string, passwordHash: string, keepSessionHash?: string): Promise<boolean> {
+    return withTransaction(async (client) => {
+      const result = await client.query('UPDATE app_users SET password_hash = $2 WHERE id = $1', [id, passwordHash]);
+      if (!result.rowCount) return false;
+      await client.query('DELETE FROM app_sessions WHERE user_id = $1 AND ($2::text IS NULL OR token_hash <> $2)', [id, keepSessionHash ?? null]);
+      return true;
+    });
+  }
+
+  async delete(id: string): Promise<boolean> {
+    return withTransaction(async (client) => {
+      await client.query('DELETE FROM app_sessions WHERE user_id = $1', [id]);
+      const result = await client.query('DELETE FROM app_users WHERE id = $1', [id]);
+      return Boolean(result.rowCount);
     });
   }
 
@@ -129,12 +158,16 @@ export class PostgresUserRepository implements IUserRepository {
 
   async findSessionUser(tokenHash: string): Promise<SessionUser | null> {
     const res = await query<SessionUser>(
-      `SELECT u.id, u.email, u.name, u.role, u.office_id AS "officeId", u.police_print_scope AS "policePrintScope"
+      `SELECT u.id, u.email, u.name, u.role, u.office_id AS "officeId", u.police_print_scope AS "policePrintScope",
+              u.project_id AS "projectId"
        FROM app_sessions s
        JOIN app_users u ON u.id = s.user_id
        WHERE s.token_hash = $1
          AND s.expires_at > NOW()
-         AND u.is_active = true`,
+         AND u.is_active = true
+         -- Zone / sector and police print logins work only while their project is ongoing.
+         AND (u.role NOT IN ('POLICE_PRINT', 'BANDOBAST_OFFICER')
+              OR EXISTS (SELECT 1 FROM projects pr WHERE pr.id = u.project_id AND pr.status = 'ONGOING'))`,
       [tokenHash]
     );
     return res.rows[0] || null;

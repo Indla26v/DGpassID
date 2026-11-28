@@ -48,7 +48,7 @@ export class CsvExportService implements ICsvExportService {
     { header: 'Govt ID Number', accessor: (p) => p.govt_id_number },
     { header: 'Status', accessor: (p) => p.status },
     { header: 'Valid From', accessor: (p) => this.formatDate(getPassValidFrom(p)) },
-    { header: 'Valid To', accessor: () => PASS_VALID_TO },
+    { header: 'Valid To', accessor: (p) => (p.pass_type === 'POLICE_FORCE' && p.valid_to) || PASS_VALID_TO },
     { header: 'Approved By', accessor: (p) => p.approved_by || '' },
     { header: 'Approved At', accessor: (p) => this.formatDate(p.approved_at) },
   ];

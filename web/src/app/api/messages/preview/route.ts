@@ -3,9 +3,10 @@ import { authorizeRequest } from '@/lib/auth/session-helper';
 import { getMessageSettings, prepareRecipients } from '@/modules/messaging/messaging.repository';
 import { parseRecipientFilters } from '@/modules/messaging/filters';
 import { render, smsSegments, toDltTemplate, truncatedFields, type PlaceholderKey } from '@/modules/messaging/template';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP only: who a send would reach, who would be skipped, SMS parts, shortened fields and sample messages. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   try {
@@ -43,3 +44,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Could not prepare the preview.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

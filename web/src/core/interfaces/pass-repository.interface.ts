@@ -79,6 +79,10 @@ export interface IReadablePassRepository {
   ): Promise<DuplicatePassResult | null>;
   list(options: PassFilterOptions, isQueue: boolean, actor: SessionUser): Promise<{ passes: PassEntity[]; total: number }>;
   exportPasses(options: PassFilterOptions, actor: SessionUser): Promise<PassEntity[]>;
+  /** Issues (hands over) every printed police badge matching the filters; dryRun only counts them. */
+  bulkIssuePolicePasses(options: PassFilterOptions, actor: SessionUser, dryRun: boolean): Promise<{ count: number }>;
+  /** Permanently deletes police officers of the current project (incharge / local officer allotments go with them). */
+  deletePolicePasses(ids: string[], actor: SessionUser): Promise<{ deleted: number }>;
   getDepartmentCounts(actor: SessionUser): Promise<{ department: string; count: number }[]>;
   getStatistics(actor: SessionUser, includeRegistryTotal?: boolean): Promise<PassStatistics>;
   getPoliceForceStatistics(actor: SessionUser): Promise<{

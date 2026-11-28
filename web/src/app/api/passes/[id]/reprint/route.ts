@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function POST(
+async function handlePOST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -27,3 +28,5 @@ export async function POST(
     return NextResponse.json({ error: message }, { status: isForbidden ? 403 : message.endsWith('not found.') ? 404 : 400 });
   }
 }
+
+export const POST = withProject(handlePOST, { guardWrites: false });

@@ -30,8 +30,9 @@ test('default template is short, plain text and has no unknown placeholders', ()
   const longest = Object.fromEntries(order.map(key => [key, 'X'.repeat(t.DLT_VAR_MAX)]));
   const seg = t.smsSegments(t.render(t.DEFAULT_TEMPLATE_BODY, longest));
   assert.equal(seg.unicode, false);
-  assert.ok(seg.parts <= 3, `worst case ${seg.parts} parts`);
-  assert.ok(t.smsSegments(t.render(t.DEFAULT_TEMPLATE_BODY, t.SAMPLE_VALUES)).parts <= 2);
+  // The default carries every passport detail, one per line (as asked for), so it runs to a few parts.
+  assert.ok(seg.parts <= 5, `worst case ${seg.parts} parts`);
+  assert.ok(t.smsSegments(t.render(t.DEFAULT_TEMPLATE_BODY, t.SAMPLE_VALUES)).parts <= 3);
 });
 
 test('unknown placeholders are reported', () => {

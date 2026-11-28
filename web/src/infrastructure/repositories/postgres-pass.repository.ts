@@ -6,6 +6,16 @@ import {
 } from '@/core/interfaces/pass-repository.interface';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
 import { PASS_VALID_TO, toConferenceDate } from '@/core/domain/pass-validity';
+import { currentProject, isProjectReadOnly } from '@/core/domain/scheme';
+import { requireProjectId } from '@/modules/projects/project-context';
+
+/** Police officers belong to a project: only the current project's are visible (campus passes are not affected). */
+function policeProjectClause(alias: string): string {
+  const project = currentProject();
+  return project
+    ? `(${alias}.pass_type <> 'POLICE_FORCE' OR ${alias}.project_id = ${Number(project.id)})`
+    : `${alias}.pass_type <> 'POLICE_FORCE'`;
+}
 import { PassStatus } from '@/core/domain/types/pass-status.enum';
 import { CAMPUS_PRINT_ZONE_REQUIRED, needsCampusPrintZone } from '@/core/domain/zones';
 import { ranksInGroup } from '@/core/domain/ranks';
@@ -99,14 +109,29 @@ function blankToNull(data: Record<string, unknown>) {
   }
 }
 
+/** Officers of a completed project are read-only. */
+function assertPoliceWritable(): void {
+  if (isProjectReadOnly()) {
+    throw new Error(`"${currentProject()?.name}" is completed and read-only. Reopen it in Projects to make changes.`);
+  }
+}
+
 export class PostgresPassRepository implements IPassRepository {
+  /** Throws when any of these passes is an officer of a completed (read-only) project. */
+  private async assertWritablePasses(client: PoolClient, ids: string[]): Promise<void> {
+    if (!isProjectReadOnly() || !ids.length) return;
+    const { rows } = await client.query<{ n: number }>(
+      "SELECT COUNT(*)::int AS n FROM passes WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE'", [ids]);
+    if (rows[0]?.n) assertPoliceWritable();
+  }
+
   private accessCondition(actor: SessionUser, params: unknown[], alias = 'passes'): string {
     if (actor.role !== 'POLICE_PRINT' && actor.role !== 'BANDOBAST_OFFICER') {
       params.push(officeScope(actor));
-      return `pass_office_visible($${params.length}, ${alias}.office_id)`;
+      return `pass_office_visible($${params.length}, ${alias}.office_id) AND ${policeProjectClause(alias)}`;
     }
     params.push(actor.id);
-    return `${alias}.pass_type = 'POLICE_FORCE' AND EXISTS (
+    return `${alias}.pass_type = 'POLICE_FORCE' AND ${policeProjectClause(alias)} AND EXISTS (
       SELECT 1 FROM app_users u CROSS JOIN LATERAL jsonb_array_elements(u.police_print_scope) AS assignment
       WHERE u.id = $${params.length} AND u.role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER') AND u.is_active
         AND assignment->>'zone' = ${alias}.police_zone
@@ -197,6 +222,7 @@ export class PostgresPassRepository implements IPassRepository {
           OR (LENGTH($5) > 0 AND LOWER(REGEXP_REPLACE(govt_id_number, '[^a-zA-Z0-9]', '', 'g')) = $5)
         )
         AND status != 'REVOKED'
+        AND ${policeProjectClause('passes')}
     `;
 
     const params: unknown[] = [
@@ -450,6 +476,7 @@ export class PostgresPassRepository implements IPassRepository {
   }
 
   async create(passData: Record<string, unknown>, actor: SessionUser): Promise<PassEntity> {
+    if (passData.pass_type === 'POLICE_FORCE') assertPoliceWritable();
     return withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       return this.createInTransaction(passData, actor, client);
@@ -482,7 +509,7 @@ export class PostgresPassRepository implements IPassRepository {
         : 'PENDING_ASSIGNMENT';
     }
     passData.valid_from = '';
-    passData.valid_to = PASS_VALID_TO;
+    passData.valid_to = (passData.pass_type === 'POLICE_FORCE' && currentProject()?.validTo) || PASS_VALID_TO;
     const approved = status === 'READY_TO_PRINT' || status === 'APPROVED';
     passData.approved_by = approved ? actor.email : null;
     passData.approved_at = approved ? new Date() : null;
@@ -527,6 +554,9 @@ export class PostgresPassRepository implements IPassRepository {
       }
     }
 
+    // Officers belong to the project they were added in (set here only, never from request data).
+    if (cleanData.pass_type === 'POLICE_FORCE') cleanData.project_id = requireProjectId();
+
     const columns = Object.keys(cleanData);
     const values = Object.values(cleanData);
     const placeholders = columns.map((_, i) => `$${i + 1}`).join(',');
@@ -568,8 +598,13 @@ export class PostgresPassRepository implements IPassRepository {
         throw new Error('Pass not found.');
       }
       const existing = existingRes.rows[0];
+      if (existing.pass_type === 'POLICE_FORCE') assertPoliceWritable();
       if (actor.role === 'POLICE_PRINT' && (Object.keys(passData).length !== 1 || !('photo_url' in passData))) {
-        throw new Error('Police print operators may only update the photograph.');
+        throw new Error('Police print logins may only update the photograph.');
+      }
+      if (actor.role === 'BANDOBAST_OFFICER' && ['police_zone', 'police_sector_number', 'police_sector_name', 'police_custom_sector',
+        'security_component', 'police_point_code', 'police_point_name', 'office_id', 'status'].some(key => key in passData)) {
+        throw new Error('Zone / sector logins may edit only the officer’s details and photo.');
       }
       const allowedCounterFields = new Set([
         'photo_url',
@@ -678,8 +713,9 @@ export class PostgresPassRepository implements IPassRepository {
 
   async delete(id: string, actor: SessionUser): Promise<string> {
     return withTransaction(async (client) => {
+      await this.assertWritablePasses(client, [id]);
       const res = await client.query<{ pass_number: string; office_id: string | null }>(
-        'DELETE FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) RETURNING pass_number, office_id',
+        `DELETE FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')} RETURNING pass_number, office_id`,
         [id, officeScope(actor)]
       );
       if (res.rows.length === 0) {
@@ -699,9 +735,10 @@ export class PostgresPassRepository implements IPassRepository {
 
   async updateStatus(id: string, status: PassStatus, actor: SessionUser): Promise<PassEntity> {
     return withTransaction(async (client) => {
+      await this.assertWritablePasses(client, [id]);
       if (status === 'PRINTED' || status === 'ISSUED') {
         const { rows: [pass] } = await client.query<PassEntity>(
-          'SELECT pass_type, status FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) FOR UPDATE',
+          `SELECT pass_type, status FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')} FOR UPDATE`,
           [id, officeScope(actor)],
         );
         if (!pass) throw new Error('Pass not found.');
@@ -713,7 +750,7 @@ export class PostgresPassRepository implements IPassRepository {
         `UPDATE passes SET status = $2::varchar, updated_at = NOW(),
            approved_by = CASE WHEN $2::varchar IN ('READY_TO_PRINT', 'APPROVED') AND status NOT IN ('READY_TO_PRINT', 'APPROVED') THEN $3 ELSE approved_by END,
            approved_at = CASE WHEN $2::varchar IN ('READY_TO_PRINT', 'APPROVED') AND status NOT IN ('READY_TO_PRINT', 'APPROVED') THEN NOW() ELSE approved_at END
-         WHERE id = $1 AND pass_office_visible($4, office_id) RETURNING *`,
+         WHERE id = $1 AND pass_office_visible($4, office_id) AND ${policeProjectClause('passes')} RETURNING *`,
         [id, status, actor.email, officeScope(actor)]
       );
       if (res.rows.length === 0) {
@@ -733,7 +770,9 @@ export class PostgresPassRepository implements IPassRepository {
 
   async sendToPrintTeam(id: string, actor: SessionUser): Promise<PassEntity> {
     return withTransaction(async (client) => {
-      const res = await client.query<PassEntity>('SELECT * FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) FOR UPDATE', [id, officeScope(actor)]);
+      await this.assertWritablePasses(client, [id]);
+      const res = await client.query<PassEntity>(
+        `SELECT * FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')} FOR UPDATE`, [id, officeScope(actor)]);
       if (res.rows.length === 0) {
         throw new Error('Pass not found.');
       }
@@ -793,6 +832,7 @@ export class PostgresPassRepository implements IPassRepository {
       if (existingRes.rows.length !== uniqueIds.length) {
         throw new Error('One or more passes were not found.');
       }
+      if (existingRes.rows.some(pass => pass.pass_type === 'POLICE_FORCE')) assertPoliceWritable();
 
       const changed = expectedVersions && existingRes.rows.find(
         pass => new Date(pass.updated_at).getTime() !== Date.parse(expectedVersions[pass.id]),
@@ -842,7 +882,9 @@ export class PostgresPassRepository implements IPassRepository {
              last_printed_at = $3,
              last_printed_by = $2,
              valid_from = $4,
-             valid_to = $5,
+             valid_to = CASE WHEN pass_type = 'POLICE_FORCE'
+                             THEN COALESCE((SELECT pr.valid_to::text FROM projects pr WHERE pr.id = passes.project_id), $5)
+                             ELSE $5 END,
              updated_at = NOW()
          WHERE id = ANY($1) RETURNING *`,
         [pending.map(pass => pass.id), actor.email, printStartedAt, toConferenceDate(printStartedAt), PASS_VALID_TO]
@@ -870,7 +912,62 @@ export class PostgresPassRepository implements IPassRepository {
     });
   }
 
+  async deletePolicePasses(ids: string[], actor: SessionUser): Promise<{ deleted: number }> {
+    assertPoliceWritable();
+    return withTransaction(async client => {
+      await client.query('SELECT pg_advisory_xact_lock(6102028)');
+      const { rows } = await client.query<{ pass_number: string; full_name: string; office_id: string | null }>(
+        `DELETE FROM passes
+          WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')}
+          RETURNING pass_number, full_name, office_id`,
+        [ids, officeScope(actor)],
+      );
+      if (rows.length) {
+        await client.query(
+          `INSERT INTO audit_logs (pass_number, action, performed_by, user_role, details, office_id, project_id)
+           SELECT r.pass_number, 'PASS_DELETED', $2, $3, 'Officer record permanently deleted (' || r.full_name || ').', r.office_id, $4
+             FROM jsonb_to_recordset($1::jsonb) AS r(pass_number text, full_name text, office_id text)`,
+          [JSON.stringify(rows), actor.email, actor.role, currentProject()?.id ?? null],
+        );
+      }
+      return { deleted: rows.length };
+    });
+  }
+
+  async bulkIssuePolicePasses(options: PassFilterOptions, actor: SessionUser, dryRun: boolean): Promise<{ count: number }> {
+    // Printed, not yet issued badges matching the Directory filters (and the actor's zones / office).
+    const { whereClause, params } = this.buildFilterQuery({ ...options, passType: 'POLICE_FORCE', status: 'PRINTED' }, false, actor);
+    const where = `${whereClause || ' WHERE TRUE'} AND printed_count > 0`;
+    if (dryRun) {
+      const { rows } = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM passes${where}`, params);
+      return { count: rows[0]?.n ?? 0 };
+    }
+    assertPoliceWritable();
+    return withTransaction(async client => {
+      await client.query('SELECT pg_advisory_xact_lock(6102028)');
+      params.push(actor.name);
+      const nameParam = `$${params.length}`;
+      const { rows } = await client.query<{ id: string; pass_number: string; office_id: string | null }>(
+        `UPDATE passes SET status = 'ISSUED', distribution_status = 'COLLECTED',
+                collected_by_officer = true, collected_at = NOW(), handover_officer_name = ${nameParam}, updated_at = NOW()
+          WHERE id IN (SELECT id FROM passes${where} LIMIT 5000 FOR UPDATE)
+          RETURNING id, pass_number, office_id`,
+        params,
+      );
+      if (rows.length) {
+        await client.query(
+          `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details, office_id, project_id)
+           SELECT r.id, r.pass_number, 'POLICE_PASS_ISSUED', $2, $3, 'Badge handed to cardholder (bulk issue).', r.office_id, $4
+             FROM jsonb_to_recordset($1::jsonb) AS r(id uuid, pass_number text, office_id text)`,
+          [JSON.stringify(rows), actor.email, actor.role, currentProject()?.id ?? null],
+        );
+      }
+      return { count: rows.length };
+    });
+  }
+
   async issuePolicePass(id: string, actor: SessionUser): Promise<PassEntity> {
+    assertPoliceWritable();
     return withTransaction(async client => {
       const params: unknown[] = [id];
       const access = this.accessCondition(actor, params);
@@ -1060,6 +1157,7 @@ export class PostgresPassRepository implements IPassRepository {
     unmatchedCount: number;
     unmatchedItems: Array<{ police_id_number?: string; mobile_number?: string; reason: string }>;
   }> {
+    assertPoliceWritable();
     if (!items || items.length === 0) {
       return { totalProcessed: 0, matchedCount: 0, unmatchedCount: 0, unmatchedItems: [] };
     }
@@ -1075,7 +1173,7 @@ export class PostgresPassRepository implements IPassRepository {
       }>(
         `SELECT id, pass_number, police_id_number, govt_id_number, mobile_number
          FROM passes
-         WHERE pass_type = 'POLICE_FORCE' AND pass_office_visible($1, office_id)`,
+         WHERE pass_type = 'POLICE_FORCE' AND project_id = ${requireProjectId()} AND pass_office_visible($1, office_id)`,
         [officeScope(actor)]
       );
 
@@ -1218,6 +1316,7 @@ export class PostgresPassRepository implements IPassRepository {
     actor: SessionUser,
     options: { aadhaarConflictAsNew?: boolean } = {}
   ): Promise<{ pass: PassEntity; isNew: boolean; conflictWith?: string }> {
+    assertPoliceWritable();
     return withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       const pId = (passData.police_id_number as string)?.trim() || null;
@@ -1239,7 +1338,7 @@ export class PostgresPassRepository implements IPassRepository {
       for (const [usable, condition, params] of matchers) {
         if (!usable) continue;
         const queryRes = await client.query<PassEntity>(
-          `SELECT * FROM passes WHERE pass_type = 'POLICE_FORCE' AND ${condition} LIMIT 2`, params);
+          `SELECT * FROM passes WHERE pass_type = 'POLICE_FORCE' AND project_id = ${requireProjectId()} AND ${condition} LIMIT 2`, params);
         if (queryRes.rows.length > 1) {
           throw new Error('The identifiers match multiple police officers. Check the Police ID, Aadhaar and mobile number.');
         }

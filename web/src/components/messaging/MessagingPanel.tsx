@@ -9,13 +9,14 @@ import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
 import { MultiSelectDropdown } from '../common/MultiSelectDropdown';
 import { useDialog } from '../common/useDialog';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { AP_DISTRICTS, POLICE_SPECIAL_UNITS } from '@/core/domain/districts';
 import { RANK_GROUPS } from '@/core/domain/ranks';
 import {
   DEFAULT_TEMPLATE_BODY, DLT_VAR_MAX, PLACEHOLDERS, render, SAMPLE_VALUES, smsSegments, toDltTemplate, unknownPlaceholders, type Briefing, type PlaceholderKey,
 } from '@/modules/messaging/template';
 import type { CampaignSummary, MessageSettings } from '@/modules/messaging/messaging.repository';
+import { ClockTimePicker } from '../common/ClockTimePicker';
 
 type Tab = 'message' | 'briefings' | 'send' | 'history';
 interface SmsState { dryRun: boolean; configured: boolean; provider: string; senderId: string; messageId: string }
@@ -118,7 +119,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
     for (const name of [...knownDistricts, ...AP_DISTRICTS, ...POLICE_SPECIAL_UNITS]) all.set(name.toLowerCase(), name);
     return [...all.values()].sort((a, b) => a.localeCompare(b));
   }, [knownDistricts]);
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName);
+  const zone = policeZones().find(item => item.name === zoneName);
   const filters = useMemo(() => ({ zone: zoneName || undefined, sectorNumber: sectorNumber || undefined, ranks, districts, onlyOnPoint }),
     [zoneName, sectorNumber, ranks, districts, onlyOnPoint]);
 
@@ -357,7 +358,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
                 <tr><th className="px-3 py-2">Zone / sector</th><th className="px-3 py-2">Date</th><th className="px-3 py-2">Time</th><th className="px-3 py-2">Venue</th><th className="px-3 py-2"><span className="sr-only">Remove</span></th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {POLICE_BANDOBUSHT_ZONES.flatMap(zoneItem => {
+                {policeZones().flatMap(zoneItem => {
                   const rows = briefings.filter(item => item.zone === zoneItem.name);
                   const zoneRow = rows.find(item => !item.sector) ?? { zone: zoneItem.name, sector: null, briefing_date: null, briefing_time: null, venue: null };
                   const update = (target: Briefing, patch: Partial<Briefing>) => setBriefings(current => {
@@ -368,7 +369,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
                   const cells = (row: Briefing) => (
                     <>
                       <td className="px-3 py-1.5"><input type="date" aria-label="Briefing date" className="operations-input px-3" value={row.briefing_date ?? ''} onChange={event => update(row, { briefing_date: event.target.value || null })} /></td>
-                      <td className="px-3 py-1.5"><input type="time" aria-label="Briefing time" className="operations-input px-3" value={row.briefing_time ?? ''} onChange={event => update(row, { briefing_time: event.target.value || null })} /></td>
+                      <td className="px-3 py-1.5"><ClockTimePicker ariaLabel="Briefing time" value={row.briefing_time ?? ''} onChange={time => update(row, { briefing_time: time || null })} /></td>
                       <td className="min-w-[16rem] px-3 py-1.5"><input aria-label="Briefing venue" className="operations-input px-3" placeholder="Venue" value={row.venue ?? ''} onChange={event => update(row, { venue: event.target.value })} /></td>
                     </>
                   );
@@ -413,7 +414,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)]">
             <div className="min-w-0"><span className={label}>Zone</span>
               <CustomSelect ariaLabel="Zone" value={zoneName} onChange={value => { setZoneName(value); setSectorNumber(''); }}
-                options={[{ value: '', label: 'All zones' }, ...POLICE_BANDOBUSHT_ZONES.map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))]} />
+                options={[{ value: '', label: 'All zones' }, ...policeZones().map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))]} />
             </div>
             <div className="min-w-0"><span className={label}>Sector</span>
               <CustomSelect ariaLabel="Sector" value={sectorNumber} onChange={setSectorNumber} disabled={!zone} searchable

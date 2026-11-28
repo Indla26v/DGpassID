@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { findDutyPoint, POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { findDutyPoint, policeZones } from '@/core/domain/police-zones';
 import { assignDutyPoint, deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { scopeCovers } from '@/core/domain/police-print-scope';
 import { addCustomDutyPoint, CustomPointError, deleteCustomDutyPoint, loadCustomDutyPoints } from '@/modules/deployment/custom-points.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -12,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Places officers on a sector / sub-sector / duty point inside their allotted zone.
  * Zone officers may also move officers between sectors of their zone; sector officers stay in their sector.
  */
-export async function PATCH(req: Request) {
+async function handlePATCH(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -25,7 +26,7 @@ export async function PATCH(req: Request) {
     if (!passIds.length || passIds.length > 2000 || passIds.some(id => typeof id !== 'string' || !UUID.test(id))) {
       return NextResponse.json({ error: 'Select between 1 and 2000 officers.' }, { status: 400 });
     }
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === body.zone);
+    const zone = policeZones().find(item => item.name === body.zone);
     const sector = zone?.sectors.find(item => item.number === body.sectorNumber);
     if (!zone || !sector) return NextResponse.json({ error: 'Choose a sector from the scheme.' }, { status: 400 });
 
@@ -75,7 +76,7 @@ async function authorizePlace(req: Request) {
 }
 
 /** Duty points added in the app (the scheme's own points are built into the app). */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizePlace(req);
   if (auth.error) return auth.error;
   try {
@@ -87,11 +88,11 @@ export async function GET(req: Request) {
 }
 
 /** { zone, sectorNumber, subSector?, name } adds a duty point. A sector with sub-sectors needs the sub-sector. */
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizePlace(req);
   if (auth.error) return auth.error;
   const body = await req.json().catch(() => null);
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === body?.zone);
+  const zone = policeZones().find(item => item.name === body?.zone);
   const sector = zone?.sectors.find(item => item.number === body?.sectorNumber);
   if (!zone || !sector) return NextResponse.json({ error: 'Choose a zone and sector from the scheme.' }, { status: 400 });
   const subSector = body?.subSector ? String(body.subSector) : null;
@@ -115,7 +116,7 @@ export async function POST(req: Request) {
 }
 
 /** ?code= removes an added duty point (SP only) when nobody is posted on it. */
-export async function DELETE(req: Request) {
+async function handleDELETE(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const code = new URL(req.url).searchParams.get('code') ?? '';
@@ -129,3 +130,8 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: 'Could not remove the duty point.' }, { status: 500 });
   }
 }
+
+export const PATCH = withProject(handlePATCH);
+export const GET = withProject(handleGET);
+export const POST = withProject(handlePOST);
+export const DELETE = withProject(handleDELETE);

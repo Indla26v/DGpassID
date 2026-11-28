@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { services } from '@/core/services/service-container';
 import { getMessageSettings, listBriefings, saveBriefings, saveMessageSettings } from '@/modules/messaging/messaging.repository';
 import { toDltTemplate, unknownPlaceholders } from '@/modules/messaging/template';
 import { smsConfig } from '@/modules/messaging/sms.client';
+import { withProject } from '@/modules/projects/project-context';
 
 /** SP only: message settings, zone briefings and the SMS connection state (never the API key). */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const [settings, briefings] = await Promise.all([getMessageSettings(), listBriefings()]);
@@ -24,7 +25,7 @@ const text = (value: unknown, max: number) => (typeof value === 'string' ? value
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
 
-export async function PUT(req: Request) {
+async function handlePUT(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   try {
@@ -37,7 +38,7 @@ export async function PUT(req: Request) {
 
     const briefings = Array.isArray(body.briefings) ? body.briefings.slice(0, 500) : [];
     for (const item of briefings) {
-      const zone = POLICE_BANDOBUSHT_ZONES.find(candidate => candidate.name === item?.zone);
+      const zone = policeZones().find(candidate => candidate.name === item?.zone);
       if (!zone || (item.sector && !zone.sectors.some(sector => sector.number === item.sector))) {
         return NextResponse.json({ error: 'Briefings must use zones and sectors from the scheme.' }, { status: 400 });
       }
@@ -69,3 +70,6 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: 'Could not save the message settings.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const PUT = withProject(handlePUT);

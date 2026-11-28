@@ -36,7 +36,7 @@ export async function POST(req: Request) {
 
     const today = toConferenceDate(new Date());
     const validFrom = getPassValidFrom(pass);
-    if (isValid && (!validFrom || today < validFrom || today > PASS_VALID_TO)) {
+    if (isValid && (!validFrom || today < validFrom || today > ((pass.pass_type === 'POLICE_FORCE' && pass.valid_to) || PASS_VALID_TO))) {
       isValid = false;
       statusText = 'OUTSIDE_VALIDITY';
     }

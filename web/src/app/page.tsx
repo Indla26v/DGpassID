@@ -14,6 +14,7 @@ import { ZoneOfficerPortal } from '@/components/deployment/ZoneOfficerPortal';
 import { isSubdivisionUser } from '@/core/domain/offices';
 import { ConnectionStatus } from '@/components/common/ConnectionStatus';
 import { AuditLogDrawer } from '@/components/admin/AuditLogDrawer';
+import { SchemeProvider, useOptionalScheme } from '@/components/projects/SchemeProvider';
 
 function MainWorkspace() {
   const { user } = useAuth();
@@ -23,6 +24,7 @@ function MainWorkspace() {
       : user.role === 'ADMIN' ? (isSubdiv ? 'admin' : 'dashboard') : 'print'
   );
   const [isAuditOpen, setIsAuditOpen] = useState(false);
+  const project = useOptionalScheme()?.project;
 
   // Guard against unauthorized portal access for sub-divisions (only dashboard and police are excluded)
   const effectivePortal: ActivePortal =
@@ -67,7 +69,7 @@ function MainWorkspace() {
       <footer className="no-print bg-[#061527] text-slate-400 border-t border-slate-800 py-4 px-6 text-center text-xs mt-auto">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
           <ConnectionStatus />
-          <div>61st All India DGPs / IGPs Conference · 2026</div>
+          <div>{project?.name ?? 'Police bandobast management'}</div>
           <div className="text-slate-400">Official Andhra Pradesh Police Pass Protocol</div>
         </div>
       </footer>
@@ -80,7 +82,9 @@ export default function HomePage() {
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          <MainWorkspace />
+          <SchemeProvider>
+            <MainWorkspace />
+          </SchemeProvider>
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

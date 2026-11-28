@@ -10,7 +10,7 @@ export const PLACEHOLDERS = [
   { key: 'name', label: 'Officer name', sample: 'K. RAMESH' },
   { key: 'rank', label: 'Rank', sample: 'ASI/HC' },
   { key: 'police_id', label: 'Police ID', sample: '2364' },
-  { key: 'event', label: 'Event name', sample: 'DGPs Conference 2026' },
+  { key: 'event', label: 'Event name', sample: 'Project short name' },
   { key: 'event_dates', label: 'Event dates', sample: '27-30 Nov 2026' },
   { key: 'zone', label: 'Zone', sample: 'Zone 2: Venues' },
   { key: 'sector', label: 'Sector', sample: 'Sector 1: IISER' },

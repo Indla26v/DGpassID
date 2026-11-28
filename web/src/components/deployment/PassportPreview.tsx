@@ -4,10 +4,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { QrCode } from 'lucide-react';
 import { INSTRUCTION_COLUMNS, instructionRows, type InstructionEntry } from '@/core/domain/duty-instructions';
 import {
-  DEFAULT_SIGNATORY_DESIGNATION, PASSPORT_CONFERENCE, PASSPORT_LEAD, PASSPORT_TITLE, passportPeriodLine,
+  defaultSignatoryDesignation, passportConference, PASSPORT_LEAD, PASSPORT_TITLE, passportPeriodLine,
 } from '@/core/domain/duty-passport';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import type { InstructionTarget } from '@/core/domain/duty-instructions';
+import { CustomSelect } from '../common/CustomSelect';
 
 /** A4 at 96 dpi; the page is drawn at this size and scaled to the panel width. */
 const PAPER_W = 794;
@@ -36,14 +37,14 @@ interface FooterNames {
   localOfficers: string[];
 }
 
-type SchemeZone = (typeof POLICE_BANDOBUSHT_ZONES)[number];
+type SchemeZone = (ReturnType<typeof policeZones>)[number];
 interface PreviewArea { key: string; label: string; zone: SchemeZone; sector: SchemeZone['sectors'][number]; subSector: string | null }
 
 /** Sectors (or, where a sector has them, sub-sectors) covered by the targets, in scheme order. */
 function previewAreas(targets: InstructionTarget[]): PreviewArea[] {
   const result = new Map<string, PreviewArea>();
   for (const target of targets) {
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === target.zone);
+    const zone = policeZones().find(item => item.name === target.zone);
     if (!zone) continue;
     for (const sector of zone.sectors.filter(item => !target.sector || item.number === target.sector)) {
       const subs: (string | null)[] = target.subSector ? [target.subSector] : sector.subSectors?.length ? sector.subSectors : [null];
@@ -99,7 +100,7 @@ export function PassportPreview({ values, authority }: {
   }, [footerArea]);
   const signatoryLines = values.signatory.trim()
     ? values.signatory.split('\n').map(line => line.trim()).filter(Boolean)
-    : [authority?.name || '', ...DEFAULT_SIGNATORY_DESIGNATION];
+    : [authority?.name || '', ...defaultSignatoryDesignation()];
 
   const fields: [string, React.ReactNode][] = [
     ['Name of the officer', <Placeholder key="n">Officer name</Placeholder>],
@@ -115,14 +116,14 @@ export function PassportPreview({ values, authority }: {
   return (
     <div ref={frameRef} className="w-full space-y-2">
       {areas.length > 1 && (
-        <label className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm ring-1 ring-slate-200">
-          <span className="font-semibold text-slate-700">Preview for</span>
-          <select value={area?.key} onChange={event => setChosenKey(event.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800">
-            {areas.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
-          </select>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm ring-1 ring-slate-200">
+          <span aria-hidden="true" className="font-semibold text-slate-700">Preview for</span>
+          <div className="min-w-0 flex-1">
+            <CustomSelect ariaLabel="Preview for" value={area?.key ?? ''} onChange={setChosenKey} searchable={areas.length > 8}
+              options={areas.map(item => ({ value: item.key, label: item.label }))} />
+          </div>
           <span className="w-full text-xs text-slate-500">Each sector and sub-sector prints its own incharge names. {areas.length} areas in this instruction.</span>
-        </label>
+        </div>
       )}
       {values.back_points.length > 0 && <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Front</p>}
       <div className="relative overflow-hidden rounded-md bg-white shadow-md ring-1 ring-slate-200" style={{ height: PAPER_H * scale }}>
@@ -135,7 +136,7 @@ export function PassportPreview({ values, authority }: {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/tirupati-district-police-crest.png" alt="" className="absolute right-0 top-0 h-[76px] object-contain" />
             <p className="pt-[6px] text-center font-serif text-[29px] font-bold tracking-[0.06em] text-[#b22222]">{PASSPORT_TITLE}</p>
-            <p className="text-center font-sans text-[10.5px] font-bold tracking-[0.04em] text-slate-800">{PASSPORT_CONFERENCE}</p>
+            <p className="text-center font-sans text-[10.5px] font-bold tracking-[0.04em] text-slate-800">{passportConference()}</p>
             <p className="mt-[2px] text-center font-sans text-[10.5px] font-bold text-slate-600">
               {period || <span className="italic text-rose-500">Set the duty dates</span>}
             </p>
@@ -244,7 +245,7 @@ export function PassportPreview({ values, authority }: {
             <div aria-label="Duty passport back side preview" className="absolute left-0 top-0 origin-top-left bg-white px-[72px] pt-[44px] text-slate-900"
               style={{ width: PAPER_W, height: PAPER_H, transform: `scale(${scale})` }}>
               <div className="flex items-baseline justify-between gap-4 border-b-[1.3px] border-black pb-[8px] font-sans text-[10.5px] font-bold text-slate-600">
-                <span className="tracking-[0.04em]">{PASSPORT_CONFERENCE}</span>
+                <span className="tracking-[0.04em]">{passportConference()}</span>
                 <span className="italic text-slate-400">[Officer name · G.No.]</span>
               </div>
               <p className="mt-[30px] text-center font-serif text-[19px] font-bold text-slate-900">{values.back_title.trim() || 'Brief Instructions'}</p>

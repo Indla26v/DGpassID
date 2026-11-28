@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { autoAllotSubSectors, InchargeError, listIncharges, seniorCounts, setSlotOfficers } from '@/modules/deployment/incharges.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Sub-sector allotments: SP all zones, zone / sector login its own zones (read only). */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -32,19 +33,19 @@ export async function GET(req: Request) {
  * that has no sub-sectors (empty list clears it). Sectors with sub-sectors get their Sector Incharge automatically.
  * { action: 'auto', zone? } fills every empty place with the first officer of each of the top 3 ranks (SI and above).
  */
-export async function PUT(req: Request) {
+async function handlePUT(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const body = await req.json().catch(() => null);
   try {
     if (body?.action === 'auto') {
       const zoneName = body.zone ? String(body.zone) : undefined;
-      if (zoneName && !POLICE_BANDOBUSHT_ZONES.some(item => item.name === zoneName)) {
+      if (zoneName && !policeZones().some(item => item.name === zoneName)) {
         return NextResponse.json({ error: 'Choose a zone from the scheme.' }, { status: 400 });
       }
       return NextResponse.json(await autoAllotSubSectors(auth.user, zoneName));
     }
-    const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === body?.zone);
+    const zone = policeZones().find(item => item.name === body?.zone);
     const sector = zone?.sectors.find(item => item.number === String(body?.sector ?? ''));
     const subSector = body?.subSector ? String(body.subSector) : null;
     if (!zone || !sector) return NextResponse.json({ error: 'Choose a zone and sector from the scheme.' }, { status: 400 });
@@ -63,3 +64,6 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: 'Could not save the allotment.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const PUT = withProject(handlePUT);

@@ -7,6 +7,8 @@ import { query, withTransaction } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import type { InchargeAllotment } from '@/core/domain/duty-passport';
 import { rankSeniority } from '@/core/domain/ranks';
+import { projectSql } from '@/modules/projects/project-context';
+import { requireProjectId } from '@/modules/projects/project-context';
 
 export interface LocalOfficerRecord extends InchargeAllotment {
   pass_id: string;
@@ -42,7 +44,7 @@ export async function listLocalOfficers(zones?: string[]): Promise<LocalOfficerR
             p.full_name, p.rank, p.mobile_number, p.police_id_number,
             p.police_zone AS posted_zone, p.police_sector_number AS posted_sector, l.assigned_by, l.assigned_at
        FROM deployment_local_officers l JOIN passes p ON p.id = l.pass_id
-      WHERE p.status <> 'REVOKED' ${zones ? 'AND l.zone = ANY($1::text[])' : ''}
+      WHERE p.status <> 'REVOKED' AND ${projectSql('l')} ${zones ? 'AND l.zone = ANY($1::text[])' : ''}
       ORDER BY l.zone, l.sector, l.sub_sector, l.assigned_at, p.full_name`,
     zones ? [zones] : [],
   );
@@ -57,7 +59,7 @@ export async function searchDirectory(term: string, limit = 40): Promise<Directo
             COALESCE(NULLIF(BTRIM(police_unit_district), ''), NULLIF(BTRIM(institution_other), '')) AS district,
             police_zone, police_sector_number
        FROM passes
-      WHERE pass_type = 'POLICE_FORCE' AND status <> 'REVOKED'
+      WHERE pass_type = 'POLICE_FORCE' AND ${projectSql()} AND status <> 'REVOKED'
         AND (full_name ILIKE $1 OR police_id_number ILIKE $1 OR mobile_number ILIKE $1)
       LIMIT 400`,
     [like],
@@ -71,25 +73,25 @@ export async function searchDirectory(term: string, limit = 40): Promise<Directo
 export async function changeLocalOfficer(action: 'add' | 'remove', zone: string, sector: string, subSector: string | null, passId: string, actor: SessionUser) {
   return withTransaction(async client => {
     const { rows } = await client.query<{ id: string; pass_number: string; full_name: string; rank: string | null; office_id: string | null }>(
-      `SELECT id, pass_number, full_name, rank, office_id FROM passes WHERE id = $1 AND pass_type = 'POLICE_FORCE'`,
+      `SELECT id, pass_number, full_name, rank, office_id FROM passes WHERE id = $1 AND pass_type = 'POLICE_FORCE' AND ${projectSql()}`,
       [passId],
     );
     const officer = rows[0];
     if (!officer) throw new LocalOfficerError('Choose an officer from the personnel directory.');
-    const place = [zone, sector, subSector ?? ''];
+    const place = [zone, sector, subSector ?? '', requireProjectId()];
     if (action === 'add') {
       const { rows: count } = await client.query<{ n: number }>(
-        'SELECT COUNT(*)::int AS n FROM deployment_local_officers WHERE zone = $1 AND sector = $2 AND sub_sector = $3', place);
+        'SELECT COUNT(*)::int AS n FROM deployment_local_officers WHERE zone = $1 AND sector = $2 AND sub_sector = $3 AND project_id = $4', place);
       if (count[0].n >= MAX_LOCAL_OFFICERS) throw new LocalOfficerError(`A place can have at most ${MAX_LOCAL_OFFICERS} Local Officers.`);
       const inserted = await client.query(
-        `INSERT INTO deployment_local_officers (zone, sector, sub_sector, pass_id, assigned_by) VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO deployment_local_officers (zone, sector, sub_sector, project_id, pass_id, assigned_by) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT DO NOTHING`,
         [...place, officer.id, actor.email],
       );
       if (!inserted.rowCount) throw new LocalOfficerError('This officer is already a Local Officer here.');
     } else {
       await client.query(
-        'DELETE FROM deployment_local_officers WHERE zone = $1 AND sector = $2 AND sub_sector = $3 AND pass_id = $4', [...place, officer.id]);
+        'DELETE FROM deployment_local_officers WHERE zone = $1 AND sector = $2 AND sub_sector = $3 AND project_id = $4 AND pass_id = $5', [...place, officer.id]);
     }
     const where = `${zone} ${sector}${subSector ? ` ${subSector}` : ''}`;
     const name = `${officer.rank ?? ''} ${officer.full_name}`.trim();

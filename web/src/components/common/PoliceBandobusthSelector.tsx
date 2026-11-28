@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useId } from 'react';
 import {
-  POLICE_BANDOBUSHT_ZONES,
+  policeZones,
   SECURITY_COMPONENTS_LIST,
 } from '@/core/domain/police-zones';
 import { Pencil, ShieldCheck } from 'lucide-react';
@@ -44,7 +44,7 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
   const [editing, setEditing] = useState(false);
   const showFields = !collapsible || editing;
   const [selectedZoneId, setSelectedZoneId] = useState<string>(() => {
-    const found = POLICE_BANDOBUSHT_ZONES.find(
+    const found = policeZones().find(
       (z) => z.name.toLowerCase() === (zone || '').toLowerCase() || z.id === zone
     );
     // An officer with no zone shows "Not yet allotted" (it used to pre-fill Zone 6, which a later change could save).
@@ -57,12 +57,12 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
   const [selectedSecurityComponent, setSelectedSecurityComponent] = useState<string>(
     securityComponent || 'None'
   );
-  const currentZone = POLICE_BANDOBUSHT_ZONES.find((z) => z.id === selectedZoneId);
+  const currentZone = policeZones().find((z) => z.id === selectedZoneId);
 
   // Sync internal state with external props when they change
   useEffect(() => {
     if (zone) {
-      const found = POLICE_BANDOBUSHT_ZONES.find(
+      const found = policeZones().find(
         (z) => z.name.toLowerCase() === zone.toLowerCase() || z.id === zone
       );
       if (found) setSelectedZoneId(found.id);
@@ -75,7 +75,7 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
 
   const handleZoneChange = (zoneId: string) => {
     setSelectedZoneId(zoneId);
-    const z = POLICE_BANDOBUSHT_ZONES.find((item) => item.id === zoneId);
+    const z = policeZones().find((item) => item.id === zoneId);
     if (!z) {
       // "Not yet allotted": clear the posting.
       setSelectedSectorNumber('');
@@ -165,7 +165,7 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
       label: 'Bandobusth zone',
       value: selectedZoneId,
       onChange: handleZoneChange,
-      options: [{ value: '', label: 'Not yet allotted' }, ...POLICE_BANDOBUSHT_ZONES.map((item) => ({ value: item.id, label: `Zone ${item.number}: ${item.name}` }))],
+      options: [{ value: '', label: 'Not yet allotted' }, ...policeZones().map((item) => ({ value: item.id, label: `Zone ${item.number}: ${item.name}` }))],
       fullWidth: true,
     },
     // The sector box appears once a zone is chosen.

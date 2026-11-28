@@ -15,6 +15,7 @@ import { InstitutionType } from '@/core/domain/types/pass-status.enum';
 import { parsePoliceDutyAssignment } from '@/core/domain/police-zones';
 import { normalizeForce, normalizeGender, normalizeRank } from '@/core/domain/ranks';
 import { parseAgeYears, parseDateOfBirth } from '@/lib/officer-age';
+import { withProject } from '@/modules/projects/project-context';
 
 const EDITABLE_FIELDS = [
   'full_name',
@@ -92,7 +93,7 @@ function sanitizePassInput(body: Record<string, unknown>, isAdmin: boolean) {
   return sanitized;
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -127,7 +128,7 @@ export async function GET(req: Request) {
   });
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM']);
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -319,3 +320,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: message }, { status: isConflict ? 409 : 400 });
   }
 }
+
+export const GET = withProject(handleGET, { guardWrites: false });
+export const POST = withProject(handlePOST, { guardWrites: false });

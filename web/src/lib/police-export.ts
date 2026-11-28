@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx-js-style';
 import { jsPDF } from 'jspdf';
 import autoTable, { type RowInput } from 'jspdf-autotable';
 import {
-  buildSectorWiseBlocks, istTimestamp, SECTOR_WISE_COLUMNS, SECTOR_WISE_SUBTITLE, SECTOR_WISE_TITLE,
+  buildSectorWiseBlocks, istTimestamp, SECTOR_WISE_COLUMNS, SECTOR_WISE_SUBTITLE, sectorWiseTitle,
 } from '@/core/domain/deployment-sheet';
 import type { PoliceExportRow } from '@/modules/deployment/deployment.repository';
 
@@ -22,7 +22,7 @@ export function policeExportCsv(rows: PoliceExportRow[], filterSummary = ''): st
   const width = SECTOR_WISE_COLUMNS.length;
   const line = (cells: string[]) => [...cells, ...Array(Math.max(0, width - cells.length)).fill('')].map(csvCell).join(',');
   const lines = [
-    line([SECTOR_WISE_TITLE]),
+    line([sectorWiseTitle()]),
     line([SECTOR_WISE_SUBTITLE]),
     ...(filterSummary ? [line([`${filterSummary} | Officers: ${rows.length} | Generated: ${istTimestamp()}`])] : []),
     line([...SECTOR_WISE_COLUMNS]),
@@ -48,7 +48,7 @@ export function policeExportXlsx(rows: PoliceExportRow[], filterSummary: string)
     kinds.push(kind);
   };
 
-  full(SECTOR_WISE_TITLE, 'title');
+  full(sectorWiseTitle(), 'title');
   full(SECTOR_WISE_SUBTITLE, 'subtitle');
   full(`${filterSummary} | Officers: ${rows.length} | Generated: ${istTimestamp()}`, 'note');
   aoa.push([...SECTOR_WISE_COLUMNS]);
@@ -93,7 +93,7 @@ export function policeExportPdf(rows: PoliceExportRow[], summary: string): Uint8
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(SECTOR_WISE_TITLE, pageWidth / 2, 12, { align: 'center' });
+  doc.text(sectorWiseTitle(), pageWidth / 2, 12, { align: 'center' });
   doc.setFontSize(10.5);
   doc.text(SECTOR_WISE_SUBTITLE, pageWidth / 2, 18, { align: 'center' });
   doc.setFont('helvetica', 'normal');

@@ -2,11 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Send, X } from 'lucide-react';
+import { Send, TriangleAlert, X } from 'lucide-react';
 import { useDialog } from '../common/useDialog';
 import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { displayRank } from '@/core/domain/ranks';
 import { requirementTotal, SCHEME_RANK_COLUMNS, schemeColumnOf, type RankRequirement } from '@/core/domain/scheme-requirements';
 
@@ -25,6 +25,8 @@ export interface AllotDialogOfficer {
   district: string;
   police_zone: string | null;
   police_sector_number: string | null;
+  /** Sub-sector (or sector name) they are posted to now, if any. */
+  police_sector_name?: string | null;
 }
 
 /** Popup for allotting one or more officers to a zone and sector. */
@@ -46,7 +48,9 @@ export function AllotDialog({
   const [sectorNumber, setSectorNumber] = useState(initialSector);
   const [subSector, setSubSector] = useState(initialSubSector);
   const [summary, setSummary] = useState<SectorSummary | null>(null);
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName);
+  // Over-allotment warnings waiting for "Allot anyway".
+  const [overWarnings, setOverWarnings] = useState<string[] | null>(null);
+  const zone = policeZones().find(item => item.name === zoneName);
   const sector = zone?.sectors.find(item => item.number === sectorNumber);
   const single = officers.length === 1;
   const subSectors = sector?.subSectors ?? [];
@@ -76,6 +80,47 @@ export function AllotDialog({
   const subRequired = subSummary?.required ? requirementTotal(subSummary.required) : null;
   const subNeeded = column && subSummary?.required ? subSummary.required[column] ?? 0 : null;
   const subHave = column && subSummary ? subSummary.allotted[column] ?? 0 : 0;
+
+  /** Every place this allotment would take past the scheme: sector / sub-sector total and each rank. */
+  const overAllotment = (): string[] => {
+    if (!summary || !zone || !sector) return [];
+    const warnings: string[] = [];
+    const newToSector = officers.filter(officer => officer.police_zone !== zoneName || officer.police_sector_number !== sectorNumber);
+    const byRank = (list: AllotDialogOfficer[]) => {
+      const counts: Record<string, number> = {};
+      for (const officer of list) {
+        const rank = schemeColumnOf(officer.rank);
+        if (rank) counts[rank] = (counts[rank] ?? 0) + 1;
+      }
+      return counts;
+    };
+    const check = (place: string, required: RankRequirement | null, allotted: Record<string, number>, total: number, coming: AllotDialogOfficer[]) => {
+      if (!required || !coming.length) return;
+      const needTotal = requirementTotal(required);
+      if (needTotal > 0 && total + coming.length > needTotal) {
+        warnings.push(`${place}: ${total + coming.length} officers after this allotment, the scheme needs ${needTotal} (${total + coming.length - needTotal} extra).`);
+      }
+      for (const [rank, n] of Object.entries(byRank(coming))) {
+        const need = required[rank as keyof RankRequirement] ?? 0;
+        const after = (allotted[rank] ?? 0) + n;
+        if (after > need) warnings.push(`${place} · ${rank}: ${after} after this allotment, the scheme needs ${need} (${after - need} extra).`);
+      }
+    };
+    check(`${sector.number}`, summary.required, summary.allotted, summary.total, newToSector);
+    if (chosenSub && subSummary) {
+      const subTotal = Object.values(subSummary.allotted).reduce((sum, n) => sum + n, 0);
+      const newToSub = officers.filter(officer => officer.police_zone !== zoneName || officer.police_sector_number !== sectorNumber
+        || (officer.police_sector_name ?? '') !== chosenSub);
+      check(chosenSub, subSummary.required, subSummary.allotted, subTotal, newToSub);
+    }
+    return warnings;
+  };
+
+  const confirm = () => {
+    const warnings = overAllotment();
+    if (warnings.length) { setOverWarnings(warnings); return; }
+    onConfirm(zoneName, sectorNumber, chosenSub);
+  };
 
   return createPortal(
     <div className="no-print fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-3 sm:p-5"
@@ -111,19 +156,19 @@ export function AllotDialog({
             <div className="min-w-0 space-y-1">
               <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">Zone</span>
               <CustomSelect ariaLabel="Zone" wrapValue value={zoneName} placeholder="Choose zone"
-                onChange={value => { setZoneName(value); setSectorNumber(''); setSubSector(''); }}
-                options={POLICE_BANDOBUSHT_ZONES.map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))} />
+                onChange={value => { setZoneName(value); setSectorNumber(''); setSubSector(''); setOverWarnings(null); }}
+                options={policeZones().map(item => ({ value: item.name, label: `Zone ${item.number}: ${item.name}` }))} />
             </div>
             <div className="min-w-0 space-y-1">
               <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">Sector</span>
               <CustomSelect ariaLabel="Sector" wrapValue searchable value={sectorNumber} disabled={!zone}
-                placeholder={zone ? 'Choose sector' : 'Choose a zone first'} onChange={value => { setSectorNumber(value); setSubSector(''); }}
+                placeholder={zone ? 'Choose sector' : 'Choose a zone first'} onChange={value => { setSectorNumber(value); setSubSector(''); setOverWarnings(null); }}
                 options={(zone?.sectors ?? []).map(item => ({ value: item.number, label: `${item.number}: ${item.name}` }))} />
             </div>
             {subSectors.length > 0 && (
               <div className="min-w-0 space-y-1 sm:col-span-2">
                 <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">Sub-sector <span className="font-normal text-slate-500">(optional)</span></span>
-                <CustomSelect ariaLabel="Sub-sector" wrapValue searchable value={chosenSub} onChange={setSubSector}
+                <CustomSelect ariaLabel="Sub-sector" wrapValue searchable value={chosenSub} onChange={value => { setSubSector(value); setOverWarnings(null); }}
                   options={[{ value: '', label: 'Whole sector (no sub-sector yet)' }, ...subSectors.map(item => ({ value: item, label: item }))]} />
               </div>
             )}
@@ -187,10 +232,29 @@ export function AllotDialog({
           {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
         </div>
 
+        {overWarnings && (
+          <div role="alertdialog" aria-labelledby="allot-over-title" className="border-t border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p id="allot-over-title" className="flex items-center gap-2 font-bold">
+              <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-amber-700" />
+              More officers than the scheme needs
+            </p>
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-6">
+              {overWarnings.map(item => <li key={item}>{item}</li>)}
+            </ul>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <PillButton type="button" size="sm" variant="outline" disabled={busy} onClick={() => setOverWarnings(null)}>Go back</PillButton>
+              <PillButton type="button" size="sm" variant="crimson" disabled={busy}
+                onClick={() => { setOverWarnings(null); onConfirm(zoneName, sectorNumber, chosenSub); }}>
+                {busy ? 'Allotting…' : 'Allot anyway'}
+              </PillButton>
+            </div>
+          </div>
+        )}
+
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 p-3">
           <PillButton type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</PillButton>
           <PillButton type="button" variant="crimson" disabled={busy || !zone || !sector}
-            icon={<Send aria-hidden="true" className="size-3.5" />} onClick={() => onConfirm(zoneName, sectorNumber, chosenSub)}>
+            icon={<Send aria-hidden="true" className="size-3.5" />} onClick={confirm}>
             {busy ? 'Allotting…' : zone && sector
               ? `Allot ${single ? '' : `${officers.length} `}to Zone ${zone.number} · ${sector.number}${chosenSub ? ` · ${chosenSub.match(/^\d+\(\w\)/)?.[0] ?? 'sub-sector'}` : ''}`
               : `Allot ${single ? 'officer' : `${officers.length} officers`}`}

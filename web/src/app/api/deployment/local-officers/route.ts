@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { deploymentScopeOf } from '@/modules/deployment/deployment.repository';
 import { changeLocalOfficer, listLocalOfficers, LocalOfficerError, searchDirectory } from '@/modules/deployment/local-officers.repository';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -11,7 +12,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Local Officers: SP all zones, zone / sector login its own zones (read only).
  * ?q= (SP only) searches the whole personnel directory for an officer to attach.
  */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   if (auth.user.role === 'ADMIN' && !managesAccounts(auth.user)) {
@@ -34,11 +35,11 @@ export async function GET(req: Request) {
 }
 
 /** SP only. { zone, sector, subSector?, passId, action: 'add' | 'remove' } attaches or detaches one Local Officer. */
-export async function PUT(req: Request) {
+async function handlePUT(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const body = await req.json().catch(() => null);
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === body?.zone);
+  const zone = policeZones().find(item => item.name === body?.zone);
   const sector = zone?.sectors.find(item => item.number === String(body?.sector ?? ''));
   const subSector = body?.subSector ? String(body.subSector) : null;
   if (!zone || !sector || (subSector && !sector.subSectors?.includes(subSector))) {
@@ -55,3 +56,6 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: 'Could not save the Local Officer.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const PUT = withProject(handlePUT);

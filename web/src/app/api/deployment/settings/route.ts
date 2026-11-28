@@ -2,15 +2,16 @@ import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { getAgeCutoffYears, setAgeCutoffYears } from '@/modules/deployment/deployment.repository';
 import { services } from '@/core/services/service-container';
+import { withProject } from '@/modules/projects/project-context';
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   return NextResponse.json({ ageCutoffYears: await getAgeCutoffYears() });
 }
 
 /** SP only: changes the age at which an officer counts as "old" for ASI/HC selection. */
-export async function PUT(req: Request) {
+async function handlePUT(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   try {
@@ -31,3 +32,6 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: 'Could not save the age cutoff.' }, { status: 500 });
   }
 }
+
+export const GET = withProject(handleGET);
+export const PUT = withProject(handlePUT);

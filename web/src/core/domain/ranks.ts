@@ -13,21 +13,22 @@ export const ASI_HC_GROUP = 'ASI/HC';
 export const ASI_HC_RANKS = ['ASI', 'WASI', 'HC', 'WHC'] as const;
 
 /** Rank groups offered in filters and in SP selection, in display order. */
+/** Senior ranks first (SP down to HG), then the AR component (RI down to ARPC); rank lists everywhere use this order. */
 export const RANK_GROUPS: { group: string; ranks: readonly string[]; component: 'CIVIL' | 'AR' }[] = [
+  { group: 'SP', ranks: ['SP'], component: 'CIVIL' },
+  { group: 'Addl. SP', ranks: ['Addl. SP'], component: 'CIVIL' },
+  { group: 'DSP', ranks: ['DSP'], component: 'CIVIL' },
+  { group: 'CI', ranks: ['CI'], component: 'CIVIL' },
+  { group: 'SI', ranks: ['SI'], component: 'CIVIL' },
+  { group: ASI_HC_GROUP, ranks: ASI_HC_RANKS, component: 'CIVIL' },
   { group: 'PC', ranks: ['PC'], component: 'CIVIL' },
   { group: 'WPC', ranks: ['WPC'], component: 'CIVIL' },
   { group: 'HG', ranks: ['HG'], component: 'CIVIL' },
-  { group: ASI_HC_GROUP, ranks: ASI_HC_RANKS, component: 'CIVIL' },
-  { group: 'SI', ranks: ['SI'], component: 'CIVIL' },
-  { group: 'CI', ranks: ['CI'], component: 'CIVIL' },
-  { group: 'DSP', ranks: ['DSP'], component: 'CIVIL' },
-  { group: 'Addl. SP', ranks: ['Addl. SP'], component: 'CIVIL' },
-  { group: 'SP', ranks: ['SP'], component: 'CIVIL' },
-  { group: 'ARPC', ranks: ['ARPC'], component: 'AR' },
-  { group: 'ARHC', ranks: ['ARHC'], component: 'AR' },
-  { group: 'ARSI', ranks: ['ARSI'], component: 'AR' },
-  { group: 'RSI', ranks: ['RSI'], component: 'AR' },
   { group: 'RI', ranks: ['RI'], component: 'AR' },
+  { group: 'RSI', ranks: ['RSI'], component: 'AR' },
+  { group: 'ARSI', ranks: ['ARSI'], component: 'AR' },
+  { group: 'ARHC', ranks: ['ARHC'], component: 'AR' },
+  { group: 'ARPC', ranks: ['ARPC'], component: 'AR' },
 ];
 
 const compact = (value: string) => value.toUpperCase().replace(/[^A-Z]/g, '');

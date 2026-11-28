@@ -5,7 +5,7 @@ import { Download, FileSpreadsheet, FileText, RotateCcw } from 'lucide-react';
 import { CustomSelect } from '../common/CustomSelect';
 import { MultiSelectDropdown } from '../common/MultiSelectDropdown';
 import { PillButton } from '../common/PillButton';
-import { POLICE_BANDOBUSHT_ZONES, resolveDutyPosting } from '@/core/domain/police-zones';
+import { dutyPointsFor, policeZones, resolveDutyPosting } from '@/core/domain/police-zones';
 import { AP_DISTRICTS, POLICE_SPECIAL_UNITS } from '@/core/domain/districts';
 import { displayRank, FORCE_CATEGORIES, FORCE_LABELS, RANK_GROUPS } from '@/core/domain/ranks';
 import type { PoliceExportRow } from '@/modules/deployment/deployment.repository';
@@ -19,12 +19,15 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
   /** Zone / sector officer scope: limits zones and sectors to it. Omit for the SP (all zones). */
   scope?: PolicePrintScope[];
 }) {
-  const scopedZones = scope ? POLICE_BANDOBUSHT_ZONES.filter(item => scope.some(entry => entry.zone === item.name)) : POLICE_BANDOBUSHT_ZONES;
-  const zoneLabel = (item: (typeof POLICE_BANDOBUSHT_ZONES)[number]) => `Zone ${item.number}: ${item.name}`;
+  const scopedZones = scope ? policeZones().filter(item => scope.some(entry => entry.zone === item.name)) : policeZones();
+  const zoneLabel = (item: (ReturnType<typeof policeZones>)[number]) => `Zone ${item.number}: ${item.name}`;
   const [zoneNames, setZoneNames] = useState<string[]>([]);
   // Sector filtering needs exactly one zone.
   const zoneName = zoneNames.length === 1 ? zoneNames[0] : '';
   const [sectorNumber, setSectorNumber] = useState('');
+  // Sub-sector and duty point narrow the chosen sector.
+  const [subSector, setSubSector] = useState('');
+  const [pointCode, setPointCode] = useState('');
   const [districts, setDistricts] = useState<string[]>([]);
   const [ranks, setRanks] = useState<string[]>([]);
   const [duty, setDuty] = useState<Duty>('');
@@ -34,9 +37,17 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState('');
 
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName);
+  const zone = policeZones().find(item => item.name === zoneName);
   const wholeZone = !scope || scope.some(entry => entry.zone === zoneName && entry.sector === null);
   const zoneSectors = (zone?.sectors ?? []).filter(item => wholeZone || scope?.some(entry => entry.zone === zoneName && entry.sector === item.number));
+  const sector = zoneSectors.find(item => item.number === sectorNumber);
+  // Sub-sectors this login may see (a sub-sector scope limits them).
+  const subSectorOptions = (sector?.subSectors ?? []).filter(name => !scope || wholeZone
+    || scope.some(entry => entry.zone === zoneName && entry.sector === sector?.number && (!entry.subSector || entry.subSector === name)));
+  const pointOptions = sector && zone
+    ? dutyPointsFor(zone.name, sector.number, subSector ? subSector : undefined)
+      .filter(point => !point.subSector || subSectorOptions.includes(point.subSector))
+    : [];
   const districtOptions = useMemo(() => {
     const all = new Map<string, string>();
     for (const name of [...knownDistricts, ...AP_DISTRICTS, ...POLICE_SPECIAL_UNITS]) all.set(name.toLowerCase(), name);
@@ -47,12 +58,14 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
     const params = new URLSearchParams();
     zoneNames.forEach(name => params.append('zones', name));
     if (sectorNumber) params.set('sector', sectorNumber);
+    if (sectorNumber && subSector) params.set('subSector', subSector);
+    if (sectorNumber && pointCode) params.set('point', pointCode);
     districts.forEach(name => params.append('districts', name));
     ranks.forEach(name => params.append('ranks', name));
     if (duty) params.set('duty', duty);
     if (force) params.set('force', force);
     return params.toString();
-  }, [zoneNames, sectorNumber, districts, ranks, duty, force]);
+  }, [zoneNames, sectorNumber, subSector, pointCode, districts, ranks, duty, force]);
 
   // Live count and preview as filters change.
   useEffect(() => {
@@ -74,8 +87,8 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [query]);
 
-  const hasFilters = Boolean(zoneNames.length || sectorNumber || districts.length || ranks.length || duty || force);
-  const clear = () => { setZoneNames([]); setSectorNumber(''); setDistricts([]); setRanks([]); setDuty(''); setForce(''); };
+  const hasFilters = Boolean(zoneNames.length || sectorNumber || subSector || pointCode || districts.length || ranks.length || duty || force);
+  const clear = () => { setZoneNames([]); setSectorNumber(''); setSubSector(''); setPointCode(''); setDistricts([]); setRanks([]); setDuty(''); setForce(''); };
   const href = (format: string) => `/api/police-force/export?format=${format}${query ? `&${query}` : ''}`;
   const disabled = loading || !preview?.total;
 
@@ -117,7 +130,7 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
         </p>
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1fr)]">
+      <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
         <div className="min-w-0 space-y-1">
           <span aria-hidden="true" className={label}>Zones</span>
           <MultiSelectDropdown ariaLabel="Zones" emptyLabel={scope ? 'All my zones' : 'All zones'}
@@ -126,13 +139,28 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
             onChange={labels => {
               setZoneNames(scopedZones.filter(item => labels.includes(zoneLabel(item))).map(item => item.name));
               setSectorNumber('');
+              setSubSector('');
+              setPointCode('');
             }} />
         </div>
         <div className="min-w-0 space-y-1">
           <span aria-hidden="true" className={label}>Sector</span>
-          <CustomSelect ariaLabel="Sector" value={sectorNumber} onChange={setSectorNumber} disabled={!zone} searchable
+          <CustomSelect ariaLabel="Sector" value={sectorNumber} onChange={value => { setSectorNumber(value); setSubSector(''); setPointCode(''); }} disabled={!zone} searchable
             options={[{ value: '', label: zone ? (scope && !wholeZone ? 'All my sectors' : 'All sectors') : zoneNames.length > 1 ? 'Pick one zone to filter by sector' : 'Choose a zone first' },
               ...zoneSectors.map(item => ({ value: item.number, label: `${item.number}: ${item.name}` }))]} />
+        </div>
+        <div className="min-w-0 space-y-1">
+          <span aria-hidden="true" className={label}>Sub-sector</span>
+          <CustomSelect ariaLabel="Sub-sector" value={subSector} onChange={value => { setSubSector(value); setPointCode(''); }}
+            disabled={!sector || !subSectorOptions.length} searchable
+            options={[{ value: '', label: !sector ? 'Choose a sector first' : subSectorOptions.length ? 'All sub-sectors' : 'No sub-sectors in this sector' },
+              ...subSectorOptions.map(name => ({ value: name, label: name }))]} />
+        </div>
+        <div className="min-w-0 space-y-1">
+          <span aria-hidden="true" className={label}>Duty point</span>
+          <CustomSelect ariaLabel="Duty point" value={pointCode} onChange={setPointCode} disabled={!pointOptions.length} searchable
+            options={[{ value: '', label: !sector ? 'Choose a sector first' : pointOptions.length ? 'All duty points' : 'No duty points here' },
+              ...pointOptions.map(point => ({ value: point.code, label: point.subSector && !subSector ? `${point.name} (${point.subSector.match(/^\S+/)?.[0] ?? ''})` : point.name }))]} />
         </div>
         <div className="min-w-0 space-y-1">
           <span aria-hidden="true" className={label}>Districts / units</span>
@@ -160,11 +188,10 @@ export function PoliceExportPanel({ knownDistricts, scope }: {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-slate-50 p-2">
-        {hasFilters && (
-          <PillButton type="button" size="sm" variant="outline" icon={<RotateCcw aria-hidden="true" className="size-3.5" />} onClick={clear}>
-            Clear filters
-          </PillButton>
-        )}
+        <PillButton type="button" size="sm" variant="outline" disabled={!hasFilters} title={hasFilters ? 'Reset every filter' : 'No filters set'}
+          icon={<RotateCcw aria-hidden="true" className="size-3.5" />} onClick={clear}>
+          Clear filters
+        </PillButton>
         <span className="text-xs text-slate-600">Download {preview?.total ? `${preview.total.toLocaleString()} officers` : ''} as</span>
         <span className="ml-auto flex flex-wrap gap-1.5">
           {[

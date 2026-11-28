@@ -3,13 +3,14 @@ import { authorizeRequest } from '@/lib/auth/session-helper';
 import { claimNextBatch, finishIfComplete, getCampaign, recordSendResults } from '@/modules/messaging/messaging.repository';
 import { buildVariables } from '@/modules/messaging/template';
 import { sendDltSms, smsConfig } from '@/modules/messaging/sms.client';
+import { withProject } from '@/modules/projects/project-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BATCH = 25;
 const PARALLEL = 5;
 
 /** SP only: sends the next batch of a campaign and returns progress. The screen calls this until done. */
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const { id } = await params;
@@ -46,3 +47,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: 'Sending stopped. Try again to continue.' }, { status: 500 });
   }
 }
+
+export const POST = withProject(handlePOST);

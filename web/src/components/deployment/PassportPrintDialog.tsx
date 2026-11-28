@@ -4,20 +4,21 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, ExternalLink, Search, X } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
-import { POLICE_BANDOBUSHT_ZONES, resolveDutyPosting } from '@/core/domain/police-zones';
+import { policeZones, resolveDutyPosting } from '@/core/domain/police-zones';
 import { MAX_PASSPORTS, passportPeriodLine } from '@/core/domain/duty-passport';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
+import { CustomSelect } from '../common/CustomSelect';
 
 type Count = { zone: string; sector: string; sectorName: string | null; count: number };
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-police-navy focus:outline-none focus:ring-2 focus:ring-police-navy/20';
 const label = 'block text-xs font-semibold text-slate-700';
 
 const zoneLabel = (name: string) => {
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === name);
+  const zone = policeZones().find(item => item.name === name);
   return zone ? `Zone ${zone.number}: ${zone.name}` : name;
 };
 const sectorLabel = (zoneName: string, number: string) => {
-  const sector = POLICE_BANDOBUSHT_ZONES.find(item => item.name === zoneName)?.sectors.find(item => item.number === number);
+  const sector = policeZones().find(item => item.name === zoneName)?.sectors.find(item => item.number === number);
   return sector ? `${sector.number}: ${sector.name}` : number;
 };
 
@@ -63,7 +64,7 @@ export function PassportPrintDialog({ instruction, onClose }: { instruction: Dut
   }, [base, query, search]);
 
   const zones = [...new Set((all ?? []).map(item => item.zone))]
-    .sort((a, b) => POLICE_BANDOBUSHT_ZONES.findIndex(z => z.name === a) - POLICE_BANDOBUSHT_ZONES.findIndex(z => z.name === b));
+    .sort((a, b) => policeZones().findIndex(z => z.name === a) - policeZones().findIndex(z => z.name === b));
   const activeZone = zone || (zones.length === 1 ? zones[0] : '');
   const sectors = activeZone ? [...new Set((all ?? []).filter(item => item.zone === activeZone).map(item => item.sector))]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : [];
@@ -123,29 +124,24 @@ export function PassportPrintDialog({ instruction, onClose }: { instruction: Dut
           </p>
 
           {zones.length > 1 && (
-            <label className="block space-y-1">
-              <span className={label}>Zone</span>
-              <select value={zone} onChange={event => { setZone(event.target.value); setSector(''); setSubSector(''); }} className={field}>
-                <option value="">All zones</option>
-                {zones.map(name => <option key={name} value={name}>{zoneLabel(name)}</option>)}
-              </select>
-            </label>
+            <div className="block space-y-1">
+              <span aria-hidden="true" className={label}>Zone</span>
+              <CustomSelect ariaLabel="Zone" value={zone} onChange={value => { setZone(value); setSector(''); setSubSector(''); }}
+                options={[{ value: '', label: 'All zones' }, ...zones.map(name => ({ value: name, label: zoneLabel(name) }))]} />
+            </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className={label}>Sector</span>
-              <select value={sector} disabled={!activeZone} onChange={event => { setSector(event.target.value); setSubSector(''); if (!zone && activeZone) setZone(activeZone); }} className={field}>
-                <option value="">{activeZone ? 'All sectors' : 'Choose a zone first'}</option>
-                {sectors.map(number => <option key={number} value={number}>{sectorLabel(activeZone, number)}</option>)}
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className={label}>Sub-sector</span>
-              <select value={subSector} disabled={!subSectors.length} onChange={event => setSubSector(event.target.value)} className={field}>
-                <option value="">{subSectors.length ? 'Whole sector' : 'None'}</option>
-                {subSectors.map(name => <option key={name} value={name}>{name}</option>)}
-              </select>
-            </label>
+            <div className="block space-y-1">
+              <span aria-hidden="true" className={label}>Sector</span>
+              <CustomSelect ariaLabel="Sector" value={sector} disabled={!activeZone} searchable={sectors.length > 8}
+                onChange={value => { setSector(value); setSubSector(''); if (!zone && activeZone) setZone(activeZone); }}
+                options={[{ value: '', label: activeZone ? 'All sectors' : 'Choose a zone first' }, ...sectors.map(number => ({ value: number, label: sectorLabel(activeZone, number) }))]} />
+            </div>
+            <div className="block space-y-1">
+              <span aria-hidden="true" className={label}>Sub-sector</span>
+              <CustomSelect ariaLabel="Sub-sector" value={subSector} disabled={!subSectors.length} onChange={setSubSector}
+                options={[{ value: '', label: subSectors.length ? 'Whole sector' : 'None' }, ...subSectors.map(name => ({ value: name, label: name }))]} />
+            </div>
           </div>
           <label className="block space-y-1">
             <span className={label}>Officer <span className="font-normal text-slate-500">(optional: name or G.No. for a single reprint)</span></span>

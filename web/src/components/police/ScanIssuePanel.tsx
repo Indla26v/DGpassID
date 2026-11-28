@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { Camera, CameraOff, CheckCircle2, CircleAlert, CircleX, ScanLine } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
-import { POLICE_BANDOBUSHT_ZONES } from '@/core/domain/police-zones';
+import { policeZones } from '@/core/domain/police-zones';
 import { normalizeRank } from '@/core/domain/ranks';
 
 type Outcome = 'ISSUED' | 'ALREADY_ISSUED' | 'NOT_PRINTED' | 'NOT_FOUND' | 'ERROR';
@@ -25,7 +25,7 @@ const tone: Record<Outcome, { box: string; text: string; label: string; Icon: ty
 };
 
 const posting = (officer: ScanOfficer) => {
-  const zone = POLICE_BANDOBUSHT_ZONES.find(item => item.name === officer.zone);
+  const zone = policeZones().find(item => item.name === officer.zone);
   const sector = zone?.sectors.find(item => item.number === officer.sector);
   return [zone ? `Zone ${zone.number}: ${zone.name}` : officer.zone, sector ? `${sector.number}: ${sector.name}` : officer.sector,
     officer.sectorName && officer.sectorName !== sector?.name ? officer.sectorName : null].filter(Boolean).join(' · ') || 'Not allotted';
