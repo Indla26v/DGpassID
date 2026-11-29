@@ -39,8 +39,9 @@ export interface PassportSignature {
 let logos: { left: string; right: string } | null = null;
 function loadLogos() {
   if (!logos) {
-    const read = (file: string) => `data:image/png;base64,${fs.readFileSync(path.join(process.cwd(), 'public', file)).toString('base64')}`;
-    logos = { left: read('ap-police-logo.png'), right: read('tirupati-district-police-crest.png') };
+    // Print-size copies (pixel-identical to the originals in assets/logos/source at the printed size).
+    const read = (file: string) => `data:image/png;base64,${fs.readFileSync(path.join(process.cwd(), 'assets', 'logos', file)).toString('base64')}`;
+    logos = { left: read('ap-police-print.png'), right: read('crest-print.png') };
   }
   return logos;
 }

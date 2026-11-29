@@ -14,7 +14,7 @@ export const HeaderLogo: React.FC<HeaderLogoProps> = ({ type, className = '', si
   if (type === 'tirupati-police') {
     return (
       <img
-        src="/tirupati-district-police-crest.png"
+        src="/logos/tirupati-crest.v1.webp"
         alt="Tirupati District Police crest"
         width={size}
         height={size}
@@ -32,7 +32,7 @@ export const HeaderLogo: React.FC<HeaderLogoProps> = ({ type, className = '', si
       >
         {!error ? (
           <img
-            src="/ap-police-logo.png"
+            src="/logos/ap-police.v1.webp"
             alt="Andhra Pradesh Police Emblem"
             width={size}
             height={size}

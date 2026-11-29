@@ -6,8 +6,16 @@ const nextConfig = {
     unoptimized: true,
   },
   // The Telugu font used to print non-Latin text on duty passports (read at runtime by src/lib/pdf-unicode-text.ts).
+  // The duty passport logos are read the same way (src/lib/duty-passport-pdf.ts).
   outputFileTracingIncludes: {
-    '/api/deployment/instructions/**': ['./fonts/**/*'],
+    '/api/deployment/instructions/**': ['./fonts/**/*', './assets/logos/*.png'],
+  },
+  // Logo files carry a version in their name (…v1.webp); a changed logo gets a new name, so browsers may keep them.
+  async headers() {
+    return [{
+      source: '/logos/:file*',
+      headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+    }];
   },
 };
 

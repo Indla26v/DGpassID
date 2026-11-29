@@ -132,9 +132,9 @@ export function PassportPreview({ values, authority }: {
           {/* Header */}
           <div className="relative h-[86px]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ap-police-logo.png" alt="" className="absolute left-0 top-0 size-[76px] object-contain" />
+            <img src="/logos/ap-police.v1.webp" alt="" className="absolute left-0 top-0 size-[76px] object-contain" />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/tirupati-district-police-crest.png" alt="" className="absolute right-0 top-0 h-[76px] object-contain" />
+            <img src="/logos/tirupati-crest.v1.webp" alt="" className="absolute right-0 top-0 h-[76px] object-contain" />
             <p className="pt-[6px] text-center font-serif text-[29px] font-bold tracking-[0.06em] text-[#b22222]">{PASSPORT_TITLE}</p>
             <p className="text-center font-sans text-[10.5px] font-bold tracking-[0.04em] text-slate-800">{passportConference()}</p>
             <p className="mt-[2px] text-center font-sans text-[10.5px] font-bold text-slate-600">
