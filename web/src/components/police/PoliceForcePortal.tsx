@@ -68,6 +68,10 @@ interface PoliceStats {
 }
 
 /** Sections that show their own figures (Dashboard) or don't need the force counts (Deployment group). */
+/** Messages and Scan & Issue are hidden from the menu for now; set to true to show them again. */
+const SHOW_MESSAGES = false;
+const SHOW_SCAN = false;
+
 const NO_COUNT_TILES: string[] = ['dashboard', 'selection', 'points', 'incharges'];
 
 interface PoliceForcePortalProps {
@@ -117,8 +121,8 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
       ],
     }] : []),
     ...(isSp ? [{ id: 'instructions' as const, label: 'Duty Passport', hint: 'Duty instructions and passports for zones', Icon: ClipboardList }] : []),
-    ...(isSp && !readOnly ? [{ id: 'messages' as const, label: 'Messages', hint: 'Duty passport details as SMS to officers', Icon: MessageSquareText }] : []),
-    ...(isSp || isOperator ? [{ id: 'scan' as const, label: 'Scan & Issue', hint: 'Scan ID cards to issue them', Icon: ScanLine }] : []),
+    ...(SHOW_MESSAGES && isSp && !readOnly ? [{ id: 'messages' as const, label: 'Messages', hint: 'Duty passport details as SMS to officers', Icon: MessageSquareText }] : []),
+    ...(SHOW_SCAN && (isSp || isOperator) ? [{ id: 'scan' as const, label: 'Scan & Issue', hint: 'Scan ID cards to issue them', Icon: ScanLine }] : []),
   ];
   const [recentlyUpdated, setRecentlyUpdated] = useState(false);
 

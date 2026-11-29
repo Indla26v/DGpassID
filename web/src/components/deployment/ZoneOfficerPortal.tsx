@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookUser, ClipboardList, FileDown, LayoutGrid, MapPinned, Printer, ScanLine, Users } from 'lucide-react';
+import { BookUser, ClipboardList, FileDown, LayoutGrid, MapPinned, Printer, Users } from 'lucide-react';
 import { useAuth } from '@/auth/AuthProvider';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
 import { PoliceForcePortal } from '../police/PoliceForcePortal';
@@ -26,7 +26,7 @@ const baseSections: SidebarEntry<ZoneSection>[] = [
   },
   { id: 'points', label: 'Duty Points', hint: 'Place officers on points', Icon: MapPinned },
   { id: 'instructions', label: 'Duty Passport', hint: 'Duty instructions and passports', Icon: ClipboardList },
-  { id: 'scan', label: 'Scan & Issue', hint: 'Scan ID cards to issue them', Icon: ScanLine },
+  // Scan & Issue is hidden from the menu for now (cards can still be issued from the Directory).
   { id: 'export', label: 'Export', hint: 'Download your officer list', Icon: FileDown },
 ];
 
