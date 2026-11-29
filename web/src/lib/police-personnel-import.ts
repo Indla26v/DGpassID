@@ -3,7 +3,23 @@ import { parsePoliceDutyAssignment } from '@/core/domain/police-zones';
 import { normalizeRank } from '@/core/domain/ranks';
 import { parseAgeYears, parseDateOfBirth } from './officer-age';
 import { formatPhotoUrl } from './identity-validation';
-import { readEmbeddedPersonnelPhotos } from './personnel-workbook-photos';
+import { readEmbeddedPersonnelPhotos, readXlsPersonnelPhotos } from './personnel-workbook-photos';
+
+/** Photos of an old-format .xls workbook (a compound file starting D0 CF 11 E0), or nothing for other files. */
+function xlsPhotos(buffer: ArrayBuffer, photoColumn: number, sourceRows: ReadonlySet<number>) {
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  if (head[0] !== 0xD0 || head[1] !== 0xCF || head[2] !== 0x11 || head[3] !== 0xE0) return undefined;
+  try {
+    const container = XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' });
+    const stream = XLSX.CFB.find(container, 'Workbook') ?? XLSX.CFB.find(container, 'Book');
+    const content = stream?.content;
+    if (!content) return undefined;
+    return readXlsPersonnelPhotos(content instanceof Uint8Array ? content : Uint8Array.from(content as ArrayLike<number>), photoColumn, sourceRows);
+  } catch {
+    // Pictures that cannot be read are captured at the desk instead; the officer rows still import.
+    return undefined;
+  }
+}
 
 const columns = {
   full_name: ['Full Name', 'Name', 'Officer Name', 'Personnel Name'],
@@ -147,9 +163,10 @@ export function parsePolicePersonnel(buffer: ArrayBuffer) {
   if (!results.length) throw new Error('The spreadsheet contains no officer rows.');
   if (results.length > 5000) throw new Error('Import at most 5000 records at once.');
   const files = (workbook as XLSX.WorkBook & { files?: Parameters<typeof readEmbeddedPersonnelPhotos>[0] }).files;
-  const photos = photoIndex < 0 || !files ? undefined : readEmbeddedPersonnelPhotos(
-    files, sheetName, start.c + photoIndex, new Set(results.map(row => row.sourceRow)),
-  );
+  const sourceRows = new Set(results.map(row => row.sourceRow));
+  const photos = photoIndex < 0 ? undefined
+    : files ? readEmbeddedPersonnelPhotos(files, sheetName, start.c + photoIndex, sourceRows)
+      : xlsPhotos(buffer, start.c + photoIndex, sourceRows);
   return results.map(row => ({ ...row, embeddedPhoto: photos?.get(row.sourceRow) }));
 }
 
