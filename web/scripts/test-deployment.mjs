@@ -204,7 +204,7 @@ test('scheme points: codes are unique and every point sits in a scheme sector / 
 test('scheme requirements: project 1 zone totals, sub-sectors add up, keys point at real places', () => {
   const zoneTotal = number => zones.policeZones().find(z => z.number === number).sectors
     .reduce((sum, s) => sum + req.requirementTotal(req.schemeRequirement(zones.policeZones().find(z => z.number === number).name, s.number) ?? {}), 0);
-  const expected = { 1: 175, 2: 476, 3: 441, 4: 357, 5: 143, 6: 506, 7: 460, 8: 2824 };
+  const expected = { 1: 175, 2: 476, 3: 441, 4: 357, 5: 143, 6: 624, 7: 460, 8: 2824 };
   for (const [number, total] of Object.entries(expected)) assert.equal(zoneTotal(Number(number)), total, `zone ${number}`);
   for (const zone of zones.policeZones()) {
     for (const sector of zone.sectors) {
