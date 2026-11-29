@@ -17,8 +17,7 @@ function load(relative, name) {
     compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022, resolveJsonModule: true },
   });
   const file = path.join(out, name);
-  fs.writeFileSync(file, outputText.replace("from './bandobast-points.json'", "from './bandobast-points.json' with { type: 'json' }")
-    .replace(/from '\.\/([\w-]+)'/g, "from './$1.mjs'"));
+  fs.writeFileSync(file, outputText.replace(/from '\.\/([\w-]+)'/g, "from './$1.mjs'"));
   return file;
 }
 // The scheme now comes from the project; these tests use project 1's (61st DGPs/IGPs Conference), saved as a fixture.
