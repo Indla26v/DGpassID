@@ -22,6 +22,7 @@ import { ranksInGroup } from '@/core/domain/ranks';
 import { canPrintPassStatus, POLICE_UNPRINTED_STATUSES, policePrintBlocker } from '@/core/domain/police-print';
 import { query, withTransaction } from '../db/pool';
 import { deleteStoredPhoto, isStoredPhoto, toStoredPhoto, withPhotoLink, withPhotoLinks } from '@/lib/photo-storage';
+import { zoneSignatureJoin } from '@/modules/deployment/zone-signatures.repository';
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
@@ -166,13 +167,17 @@ export class PostgresPassRepository implements IPassRepository {
   async findByIds(ids: string[], actor: SessionUser, client?: PoolClient): Promise<PassEntity[]> {
     const params: unknown[] = [ids];
     const access = this.accessCondition(actor, params, 'p');
+    // Police officers in an area whose zone / sector login saved a signature carry that signature instead of the SP's.
     const res = await query<PassEntity>(
       `SELECT p.*,
-              COALESCE(p.authority_signature_url, o.signature_url) as authority_signature_url,
-              COALESCE(p.authority_name, o.authority_name, (SELECT value FROM conference_configs WHERE key = 'issuing_authority_name')) as authority_name,
-              COALESCE(p.authority_title, o.authority_title, (SELECT value FROM conference_configs WHERE key = 'issuing_authority_title')) as authority_title
+              COALESCE(zone_sig.zone_sig_url, p.authority_signature_url, o.signature_url) as authority_signature_url,
+              CASE WHEN zone_sig.zone_sig_url IS NOT NULL THEN zone_sig.zone_sig_name
+                   ELSE COALESCE(p.authority_name, o.authority_name, (SELECT value FROM conference_configs WHERE key = 'issuing_authority_name')) END as authority_name,
+              CASE WHEN zone_sig.zone_sig_url IS NOT NULL THEN zone_sig.zone_sig_title
+                   ELSE COALESCE(p.authority_title, o.authority_title, (SELECT value FROM conference_configs WHERE key = 'issuing_authority_title')) END as authority_title
        FROM passes p
        LEFT JOIN pass_offices o ON p.office_id = o.id
+       ${zoneSignatureJoin('p')}
        WHERE p.id = ANY($1) AND ${access}
        ORDER BY array_position($1::uuid[], p.id)`,
       params,
@@ -496,10 +501,143 @@ export class PostgresPassRepository implements IPassRepository {
     }));
   }
 
+  /** The lookups and writes create / upsert need, one query each (the normal path). */
+  private sqlOps(client: PoolClient): OfficerOps {
+    return {
+      findPolice: async (kind, first, second) => {
+        const condition = {
+          aadhaar: 'govt_id_number = $1',
+          nameMobile: `LOWER(TRIM(full_name)) = LOWER(TRIM($1)) AND RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', '', 'g'), 10) = $2`,
+          gnoName: `LOWER(police_id_number) = LOWER($1)
+            AND REGEXP_REPLACE(UPPER(full_name), '[^A-Z0-9]', '', 'g') = REGEXP_REPLACE(UPPER($2), '[^A-Z0-9]', '', 'g')`,
+        }[kind];
+        const res = await client.query<PassEntity>(
+          `SELECT * FROM passes WHERE pass_type = 'POLICE_FORCE' AND project_id = ${requireProjectId()} AND ${condition} LIMIT 2`,
+          kind === 'aadhaar' ? [first] : [first, second]);
+        return res.rows;
+      },
+      findDuplicate: (fullName, mobileNumber, govtIdNumber) => this.findDuplicate(fullName, mobileNumber, govtIdNumber, null, client),
+      nextPassNumber: async () => {
+        const nextRes = await client.query<{ n: string }>(
+          "SELECT COALESCE(MAX(substring(pass_number from '^DGPCONF-2026-([0-9]{1,9})$')::bigint),150)+1 AS n FROM passes"
+        );
+        return parseInt(nextRes.rows[0]?.n || '151', 10);
+      },
+      authoritySignature: async () => {
+        const sigRes = await client.query<{ value: string }>("SELECT value FROM conference_configs WHERE key = 'authority_signature_url'");
+        return sigRes.rows[0]?.value || null;
+      },
+      audit: async entry => {
+        if ('officeId' in entry) {
+          await client.query(
+            `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details, office_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [entry.passId, entry.passNumber, entry.action, entry.performedBy, entry.userRole, entry.details, entry.officeId]);
+        } else {
+          await client.query(
+            `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details) VALUES ($1, $2, $3, $4, $5, $6)`,
+            [entry.passId, entry.passNumber, entry.action, entry.performedBy, entry.userRole, entry.details]);
+        }
+      },
+      saved: () => undefined,
+      flush: async () => undefined,
+    };
+  }
+
+  /**
+   * The same lookups answered from officers loaded once for a whole import batch (see importPolicePasses): every
+   * officer the batch's rows could match or duplicate, plus the officers the batch saves as it goes. Pass numbers
+   * continue from one query, and the audit entries are written together at the end.
+   */
+  private async batchOps(client: PoolClient, rows: Record<string, unknown>[]): Promise<OfficerOps> {
+    const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value));
+    const { rows: loaded } = await client.query<PassEntity>(
+      `SELECT * FROM passes
+        WHERE ${policeProjectClause('passes')} AND (
+          LOWER(TRIM(full_name)) IN (SELECT LOWER(TRIM(name)) FROM unnest($1::text[]) AS name)
+          OR (pass_type = 'POLICE_FORCE' AND project_id = ${requireProjectId()} AND (
+            govt_id_number = ANY($2::text[])
+            OR LOWER(police_id_number) IN (SELECT LOWER(gno) FROM unnest($3::text[]) AS gno))))`,
+      [rows.map(row => text(row.full_name)), rows.map(row => text(row.govt_id_number).trim()).filter(Boolean),
+        rows.map(row => text(row.police_id_number).trim()).filter(Boolean)]);
+    const officers = new Map(loaded.map(row => [row.id, row]));
+    const projectId = requireProjectId();
+    let nextNumber: number | null = null;
+    let signature: string | null | undefined;
+    const audits: OfficerAudit[] = [];
+    return {
+      findPolice: async (kind, first, second) => {
+        const matches: PassEntity[] = [];
+        for (const row of officers.values()) {
+          if (row.pass_type !== 'POLICE_FORCE' || Number((row as PassEntity & { project_id?: unknown }).project_id) !== projectId) continue;
+          const hit = kind === 'aadhaar'
+            ? row.govt_id_number === first
+            : kind === 'nameMobile'
+              ? row.full_name != null && row.mobile_number != null && sqlLower(sqlTrim(row.full_name)) === sqlLower(sqlTrim(first)) &&
+                row.mobile_number.replace(/[^0-9]/g, '').slice(-10) === second
+              : row.police_id_number != null && sqlLower(row.police_id_number) === sqlLower(first) &&
+                upperAlnum(row.full_name) === upperAlnum(second ?? '');
+          if (hit) matches.push(row);
+          if (matches.length === 2) break;
+        }
+        return matches;
+      },
+      findDuplicate: async (fullName, mobileNumber, govtIdNumber) => {
+        const cleanMobile = (mobileNumber || '').replace(/[^0-9]/g, '');
+        const mobileSuffix = cleanMobile.length > 10 ? cleanMobile.slice(-10) : cleanMobile;
+        const cleanGovtId = (govtIdNumber || '').trim().replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        const name = sqlLower(sqlTrim((fullName || '').trim()));
+        const found = [...officers.values()].filter(row => row.status !== 'REVOKED' && row.full_name != null &&
+          sqlLower(sqlTrim(row.full_name)) === name &&
+          row.mobile_number != null && (sqlTrim(row.mobile_number) === sqlTrim((mobileNumber || '').trim()) ||
+            (mobileSuffix.length === 10 && row.mobile_number.replace(/[^0-9]/g, '').slice(-10) === mobileSuffix)) &&
+          row.govt_id_number != null && (sqlLower(sqlTrim(row.govt_id_number)) === sqlLower(sqlTrim((govtIdNumber || '').trim())) ||
+            (cleanGovtId.length > 0 && row.govt_id_number.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() === cleanGovtId)))
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        return (found[0] as unknown as DuplicatePassResult | undefined) ?? null;
+      },
+      nextPassNumber: async () => {
+        if (nextNumber === null) {
+          const nextRes = await client.query<{ n: string }>(
+            "SELECT COALESCE(MAX(substring(pass_number from '^DGPCONF-2026-([0-9]{1,9})$')::bigint),150)+1 AS n FROM passes"
+          );
+          nextNumber = parseInt(nextRes.rows[0]?.n || '151', 10);
+        }
+        return nextNumber++;
+      },
+      authoritySignature: async () => {
+        if (signature === undefined) {
+          const sigRes = await client.query<{ value: string }>("SELECT value FROM conference_configs WHERE key = 'authority_signature_url'");
+          signature = sigRes.rows[0]?.value || null;
+        }
+        return signature;
+      },
+      audit: async entry => { audits.push(entry); },
+      saved: row => { officers.set(row.id, row); },
+      flush: async () => {
+        // Same two statement shapes as the one-by-one path (with and without office_id), one row per entry.
+        for (const withOffice of [false, true]) {
+          const group = audits.filter(entry => ('officeId' in entry) === withOffice);
+          if (!group.length) continue;
+          await client.query(
+            `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details${withOffice ? ', office_id' : ''})
+             SELECT r.pass_id, r.pass_number, r.action, r.performed_by, r.user_role, r.details${withOffice ? ', r.office_id' : ''}
+               FROM jsonb_to_recordset($1::jsonb) AS r(pass_id uuid, pass_number text, action text, performed_by text,
+                    user_role text, details text, office_id text)`,
+            [JSON.stringify(group.map(entry => ({
+              pass_id: entry.passId, pass_number: entry.passNumber, action: entry.action, performed_by: entry.performedBy,
+              user_role: entry.userRole, details: entry.details, office_id: 'officeId' in entry ? entry.officeId : null,
+            })))]);
+        }
+        audits.length = 0;
+      },
+    };
+  }
+
   private async createInTransaction(
     passData: Record<string, unknown>,
     actor: SessionUser,
     client: PoolClient,
+    ops: OfficerOps = this.sqlOps(client),
   ): Promise<PassEntity> {
     const requestedOffice = passData.office_id;
     let office = actor.officeId;
@@ -531,7 +669,7 @@ export class PostgresPassRepository implements IPassRepository {
     const mobileNumber = ((passData.mobile_number as string) || '').trim();
     const govtIdNumber = ((passData.govt_id_number as string) || '').trim();
 
-    const dup = await this.findDuplicate(fullName, mobileNumber, govtIdNumber, null, client);
+    const dup = await ops.findDuplicate(fullName, mobileNumber, govtIdNumber);
     if (dup) {
       if (!canAccessOffice(actor, dup.office_id)) throw new Error(DUPLICATE_OUTSIDE_OFFICE);
       throw new Error(
@@ -541,10 +679,7 @@ export class PostgresPassRepository implements IPassRepository {
 
     let passNo = (passData.pass_number as string)?.trim() || '';
     if (!passNo) {
-      const nextRes = await client.query<{ n: string }>(
-        "SELECT COALESCE(MAX(substring(pass_number from '^DGPCONF-2026-([0-9]{1,9})$')::bigint),150)+1 AS n FROM passes"
-      );
-      const nextNum = parseInt(nextRes.rows[0]?.n || '151', 10);
+      const nextNum = await ops.nextPassNumber();
       passNo = `DGPCONF-2026-${String(nextNum).padStart(4, '0')}`;
     }
 
@@ -554,10 +689,7 @@ export class PostgresPassRepository implements IPassRepository {
     passData.qr_payload = this.computeQrPayload(passData);
 
     if (!office) {
-      const sigRes = await client.query<{ value: string }>(
-        "SELECT value FROM conference_configs WHERE key = 'authority_signature_url'"
-      );
-      passData.authority_signature_url = sigRes.rows[0]?.value || null;
+      passData.authority_signature_url = await ops.authoritySignature();
     }
 
     const cleanData: Record<string, unknown> = {};
@@ -579,20 +711,15 @@ export class PostgresPassRepository implements IPassRepository {
       values
     );
     const pass = insertRes.rows[0];
+    ops.saved(pass);
 
     const action = status === 'PENDING_APPROVAL' ? 'PASS_SUBMITTED_FOR_APPROVAL' : 'PASS_CREATED';
-    await client.query(
-      `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [pass.id, passNo, action, actor.email, actor.role, `Created pass for ${fullName}. Status: ${status}.`]
-    );
+    await ops.audit({ passId: pass.id, passNumber: passNo, action, performedBy: actor.email, userRole: actor.role,
+      details: `Created pass for ${fullName}. Status: ${status}.` });
 
     if (status === 'READY_TO_PRINT') {
-      await client.query(
-        `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details)
-         VALUES ($1, $2, 'PASS_SENT_TO_PRINT_TEAM', $3, $4, 'Admin-created pass released to its print queue.')`,
-        [pass.id, passNo, actor.email, actor.role]
-      );
+      await ops.audit({ passId: pass.id, passNumber: passNo, action: 'PASS_SENT_TO_PRINT_TEAM', performedBy: actor.email,
+        userRole: actor.role, details: 'Admin-created pass released to its print queue.' });
     }
 
     return pass;
@@ -1353,9 +1480,77 @@ export class PostgresPassRepository implements IPassRepository {
   ): Promise<{ pass: PassEntity; isNew: boolean; conflictWith?: string }> {
     assertPoliceWritable();
     if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
-    let replacedPhoto: string | null = null;
     const result = await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
+      return this.upsertPoliceInTransaction(passData, actor, options, client, this.sqlOps(client));
+    });
+    await this.removeUnusedPhotos([result.replacedPhoto]);
+    return { pass: await withPhotoLink(result.pass), isNew: result.isNew, ...(result.conflictWith ? { conflictWith: result.conflictWith } : {}) };
+  }
+
+  /**
+   * A whole import batch in one transaction, with the officers it could match loaded once (batchOps): about one query
+   * per officer instead of six to eleven. Rows are handled in order with the same rules as upsertPolicePass; a row
+   * the rules reject is reported and the rest continue. If the database itself fails, the batch is rolled back and
+   * imported again one officer at a time, exactly as before.
+   */
+  async importPolicePasses(
+    items: Record<string, unknown>[],
+    actor: SessionUser,
+    options: { aadhaarConflictAsNew?: boolean } = {},
+  ): Promise<({ isNew: boolean; conflictWith?: string } | { error: string })[]> {
+    assertPoliceWritable();
+    // Photos are uploaded to storage (when it is set up) six at a time before the database work.
+    await runLimited(items, 6, async item => {
+      if ('photo_url' in item) item.photo_url = await toStoredPhoto(item.photo_url);
+    });
+    const message = (error: unknown) => error instanceof Error ? error.message : 'Invalid record.';
+    try {
+      const { results, replaced } = await withTransaction(async client => {
+        await client.query('SELECT pg_advisory_xact_lock(6102028)');
+        const ops = await this.batchOps(client, items);
+        const results: ({ isNew: boolean; conflictWith?: string } | { error: string })[] = [];
+        const replaced: (string | null)[] = [];
+        for (const item of items) {
+          try {
+            const outcome = await this.upsertPoliceInTransaction({ ...item }, actor, options, client, ops);
+            results.push({ isNew: outcome.isNew, ...(outcome.conflictWith ? { conflictWith: outcome.conflictWith } : {}) });
+            replaced.push(outcome.replacedPhoto);
+          } catch (error) {
+            // A database error aborts the transaction: fall back below. A rule (duplicate, mismatch) only skips the row.
+            if (isDatabaseError(error)) throw error;
+            results.push({ error: message(error) });
+          }
+        }
+        await ops.flush();
+        return { results, replaced };
+      });
+      await this.removeUnusedPhotos(replaced);
+      return results;
+    } catch (error) {
+      if (!isDatabaseError(error)) throw error;
+      console.error('Batch import failed, importing one by one:', error);
+      const results: ({ isNew: boolean; conflictWith?: string } | { error: string })[] = [];
+      for (const item of items) {
+        try {
+          const outcome = await this.upsertPolicePass({ ...item }, actor, options);
+          results.push({ isNew: outcome.isNew, ...(outcome.conflictWith ? { conflictWith: outcome.conflictWith } : {}) });
+        } catch (rowError) {
+          results.push({ error: message(rowError) });
+        }
+      }
+      return results;
+    }
+  }
+
+  private async upsertPoliceInTransaction(
+    passData: Record<string, unknown>,
+    actor: SessionUser,
+    options: { aadhaarConflictAsNew?: boolean },
+    client: PoolClient,
+    ops: OfficerOps,
+  ): Promise<{ pass: PassEntity; isNew: boolean; conflictWith?: string; replacedPhoto: string | null }> {
+    {
       const pId = (passData.police_id_number as string)?.trim() || null;
       const aadhaar = (passData.govt_id_number as string)?.trim() || null;
       const cleanMob = (passData.mobile_number as string)?.trim().replace(/[^0-9]/g, '') || null;
@@ -1366,20 +1561,18 @@ export class PostgresPassRepository implements IPassRepository {
       // A G.No on its own is not enough: different officers (even in one district) share G.No numbers.
       let existingPass: PassEntity | null = null;
       let conflictWith: string | undefined;
-      const matchers: [boolean, string, unknown[]][] = [
-        [Boolean(aadhaar), 'govt_id_number = $1', [aadhaar]],
-        [Boolean(fullName && mobSuffix), `LOWER(TRIM(full_name)) = LOWER(TRIM($1)) AND RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', '', 'g'), 10) = $2`, [fullName, mobSuffix]],
-        [Boolean(pId && fullName), `LOWER(police_id_number) = LOWER($1)
-            AND REGEXP_REPLACE(UPPER(full_name), '[^A-Z0-9]', '', 'g') = REGEXP_REPLACE(UPPER($2), '[^A-Z0-9]', '', 'g')`, [pId, fullName]],
+      const matchers: [boolean, OfficerMatch, string, string | null][] = [
+        [Boolean(aadhaar), 'aadhaar', aadhaar ?? '', null],
+        [Boolean(fullName && mobSuffix), 'nameMobile', fullName ?? '', mobSuffix],
+        [Boolean(pId && fullName), 'gnoName', pId ?? '', fullName],
       ];
-      for (const [usable, condition, params] of matchers) {
+      for (const [usable, kind, first, second] of matchers) {
         if (!usable) continue;
-        const queryRes = await client.query<PassEntity>(
-          `SELECT * FROM passes WHERE pass_type = 'POLICE_FORCE' AND project_id = ${requireProjectId()} AND ${condition} LIMIT 2`, params);
-        if (queryRes.rows.length > 1) {
+        const rows = await ops.findPolice(kind, first, second);
+        if (rows.length > 1) {
           throw new Error('The identifiers match multiple police officers. Check the Police ID, Aadhaar and mobile number.');
         }
-        const found = queryRes.rows[0];
+        const found = rows[0];
         if (!found) continue;
         // Same name / G.No but another Aadhaar: when allowed, treat it as a different officer and say which one it resembles.
         if (options.aadhaarConflictAsNew && aadhaar && found.govt_id_number && found.govt_id_number !== aadhaar) {
@@ -1486,16 +1679,14 @@ export class PostgresPassRepository implements IPassRepository {
           ]
         );
 
-        await client.query(
-          `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details, office_id)
-           VALUES ($1, $2, 'POLICE_PERSONNEL_UPDATED', $3, $4, 'Officer personnel record and bandobusth duty assignment updated via single import.', $5)`,
-          [existingPass.id, existingPass.pass_number, actor.email, actor.role, actor.officeId || null]
-        );
+        ops.saved(updateRes.rows[0]);
+        await ops.audit({ passId: existingPass.id, passNumber: existingPass.pass_number, action: 'POLICE_PERSONNEL_UPDATED',
+          performedBy: actor.email, userRole: actor.role,
+          details: 'Officer personnel record and bandobusth duty assignment updated via single import.', officeId: actor.officeId || null });
 
-        if (isStoredPhoto(existingPass.photo_url) && existingPass.photo_url !== updateRes.rows[0].photo_url) {
-          replacedPhoto = existingPass.photo_url;
-        }
-        return { pass: updateRes.rows[0], isNew: false };
+        const replacedPhoto = isStoredPhoto(existingPass.photo_url) && existingPass.photo_url !== updateRes.rows[0].photo_url
+          ? existingPass.photo_url : null;
+        return { pass: updateRes.rows[0], isNew: false, replacedPhoto };
       }
 
       // If not existing, create a new pass
@@ -1506,10 +1697,38 @@ export class PostgresPassRepository implements IPassRepository {
       passData.institution_other ||= passData.police_unit_district;
       passData.force_category ||= normalizeForce('', passData.rank as string);
       passData.gender ||= normalizeGender('', passData.rank as string);
-      const newPass = await this.createInTransaction(passData, actor, client);
-      return { pass: newPass, isNew: true, ...(conflictWith ? { conflictWith } : {}) };
-    });
-    await this.removeUnusedPhotos([replacedPhoto]);
-    return { ...result, pass: await withPhotoLink(result.pass) };
+      const newPass = await this.createInTransaction(passData, actor, client, ops);
+      return { pass: newPass, isNew: true, replacedPhoto: null, ...(conflictWith ? { conflictWith } : {}) };
+    }
   }
+}
+
+type OfficerMatch = 'aadhaar' | 'nameMobile' | 'gnoName';
+type OfficerAudit = { passId: string; passNumber: string; action: string; performedBy: string; userRole: string; details: string }
+  | { passId: string; passNumber: string; action: string; performedBy: string; userRole: string; details: string; officeId: string | null };
+/** What creating / upserting an officer needs from the database (sqlOps: query by query; batchOps: a loaded batch). */
+interface OfficerOps {
+  findPolice(kind: OfficerMatch, first: string, second: string | null): Promise<PassEntity[]>;
+  findDuplicate(fullName: string, mobileNumber: string, govtIdNumber: string): Promise<DuplicatePassResult | null>;
+  nextPassNumber(): Promise<number>;
+  authoritySignature(): Promise<string | null>;
+  audit(entry: OfficerAudit): Promise<void>;
+  saved(row: PassEntity): void;
+  flush(): Promise<void>;
+}
+
+// Same comparisons as the SQL: TRIM removes spaces only; names compare upper-case letters and digits.
+const sqlTrim = (value: string) => value.replace(/^ +| +$/g, '');
+const sqlLower = (value: string) => value.toLowerCase();
+const upperAlnum = (value: string | null | undefined) => (value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** Errors from PostgreSQL carry a SQLSTATE code; errors from the import rules do not. */
+const isDatabaseError = (error: unknown) =>
+  typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string' &&
+  /^[0-9A-Z]{5}$/.test((error as { code: string }).code);
+
+async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await task(items[next++]);
+  }));
 }

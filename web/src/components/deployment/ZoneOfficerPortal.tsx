@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookUser, ClipboardList, FileDown, LayoutGrid, MapPinned, Printer, Users } from 'lucide-react';
+import { BookUser, ClipboardList, FileDown, LayoutGrid, MapPinned, PenTool, Printer, Users } from 'lucide-react';
 import { useAuth } from '@/auth/AuthProvider';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
 import { PoliceForcePortal } from '../police/PoliceForcePortal';
@@ -11,8 +11,9 @@ import { PointAssignmentPortal } from './PointAssignmentPortal';
 import { PoliceExportPanel } from '../police/PoliceExportPanel';
 import { InstructionsBoard } from './InstructionsBoard';
 import { ScanIssuePanel } from '../police/ScanIssuePanel';
+import { AuthoritySignaturePortal } from '../admin/AuthoritySignaturePortal';
 
-type ZoneSection = 'board' | 'directory' | 'print' | 'instructions' | 'points' | 'scan' | 'export';
+type ZoneSection = 'board' | 'directory' | 'print' | 'instructions' | 'points' | 'scan' | 'export' | 'signature';
 
 const baseSections: SidebarEntry<ZoneSection>[] = [
   { id: 'board', label: 'Zone Board', hint: 'Sectors, sub-sectors, allotted', Icon: LayoutGrid },
@@ -28,6 +29,7 @@ const baseSections: SidebarEntry<ZoneSection>[] = [
   { id: 'instructions', label: 'Duty Passport', hint: 'Duty instructions and passports', Icon: ClipboardList },
   // Scan & Issue is hidden from the menu for now (cards can still be issued from the Directory).
   { id: 'export', label: 'Export', hint: 'Download your officer list', Icon: FileDown },
+  { id: 'signature', label: 'Authority Signature', hint: 'Signs your officers’ passports and ID cards', Icon: PenTool },
 ];
 
 /** Police Force area for a zone / sector officer, limited to the zones and sectors assigned to them. */
@@ -76,6 +78,7 @@ export function ZoneOfficerPortal() {
       {active === 'points' && <PointAssignmentPortal embedded />}
       {active === 'scan' && <ScanIssuePanel />}
       {active === 'export' && <PoliceExportPanel knownDistricts={[]} scope={scope} />}
+      {active === 'signature' && <AuthoritySignaturePortal mode="zone" />}
     </div>
   );
 }

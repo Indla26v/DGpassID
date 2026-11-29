@@ -135,6 +135,12 @@ export interface IWritablePassRepository {
     },
     actor: SessionUser
   ): Promise<{ updatedCount: number }>;
+  /** Import batch: each record as upsertPolicePass would save it, in order, in one transaction. */
+  importPolicePasses(
+    items: Record<string, unknown>[],
+    actor: SessionUser,
+    options?: { aadhaarConflictAsNew?: boolean }
+  ): Promise<({ isNew: boolean; conflictWith?: string } | { error: string })[]>;
   upsertPolicePass(
     passData: Record<string, unknown>,
     actor: SessionUser,

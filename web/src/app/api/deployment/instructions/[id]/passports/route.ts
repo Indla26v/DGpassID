@@ -10,6 +10,7 @@ import { currentIncharges } from '@/modules/deployment/incharges.repository';
 import { listLocalOfficers } from '@/modules/deployment/local-officers.repository';
 import { buildDutyPassportPdf } from '@/lib/duty-passport-pdf';
 import { withProject } from '@/modules/projects/project-context';
+import { listZoneSignatures, zoneSignatureFor } from '@/modules/deployment/zone-signatures.repository';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
@@ -58,17 +59,25 @@ async function handleGET(req: Request, { params }: { params: Promise<{ id: strin
     }
 
     const zonesPrinted = [...new Set(officers.map(officer => officer.police_zone).filter((zone): zone is string => Boolean(zone)))];
-    const [accounts, authority, allotments, seniors, locals] = await Promise.all([
+    const [accounts, authority, allotments, seniors, locals, zoneSignatures] = await Promise.all([
       listZoneAccounts(),
       services.configRepository.getAuthoritySignature('district'),
       currentIncharges(zonesPrinted),
       listSectorSeniors(zonesPrinted),
       listLocalOfficers(zonesPrinted),
+      listZoneSignatures(),
     ]);
     const signatoryText = instruction.signatory?.trim() || [authority.name || 'Superintendent of Police', ...defaultSignatoryDesignation()].join('\n');
-    const pdf = await buildDutyPassportPdf(instruction, officers, accounts, {
+    const spSignature = {
       imageUrl: authority.signatureUrl?.startsWith('data:image/') ? authority.signatureUrl : null,
       lines: signatoryText.split('\n').map(line => line.trim()).filter(Boolean),
+    };
+    // An officer in an area whose zone / sector login saved a signature is signed by that login.
+    const pdf = await buildDutyPassportPdf(instruction, officers, accounts, officer => {
+      const zone = zoneSignatureFor(zoneSignatures, officer.police_zone, officer.police_sector_number, officer.police_sector_name);
+      return zone
+        ? { imageUrl: zone.signatureUrl, lines: [zone.name, ...zone.title.split('\n')].map(line => line.trim()).filter(Boolean) }
+        : spSignature;
     }, allotments, seniors, locals);
 
     void services.auditRepository.createLog({

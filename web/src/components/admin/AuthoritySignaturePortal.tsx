@@ -90,8 +90,15 @@ function SignatureAdjustment({ label, value, min, max, step = 1, nudge = step, d
   );
 }
 
-export const AuthoritySignaturePortal: React.FC = () => {
+/**
+ * mode 'office' (default): the SP's / office's issuing authority signature.
+ * mode 'zone': a zone / sector login's own signature, printed on the duty passports and police ID cards of officers in
+ * its areas instead of the SP's.
+ */
+export const AuthoritySignaturePortal: React.FC<{ mode?: 'office' | 'zone' }> = ({ mode = 'office' }) => {
   const { user } = useAuth();
+  const zoneMode = mode === 'zone';
+  const endpoint = zoneMode ? '/api/account/signature' : '/api/config/authority-signature';
 
   // Signature state
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
@@ -146,7 +153,7 @@ export const AuthoritySignaturePortal: React.FC = () => {
     setError(null);
     setFetching(true);
     try {
-      const res = await fetch('/api/config/authority-signature', {
+      const res = await fetch(endpoint, {
         signal,
         headers: { 'Cache-Control': 'no-cache' },
       });
@@ -174,7 +181,7 @@ export const AuthoritySignaturePortal: React.FC = () => {
         setFetching(false);
       }
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -238,7 +245,7 @@ export const AuthoritySignaturePortal: React.FC = () => {
     setError(null);
     setSuccessMsg(null);
     try {
-      const response = await fetch('/api/config/authority-signature', { method: 'DELETE' });
+      const response = await fetch(endpoint, { method: 'DELETE' });
       if (!response.ok) throw new Error((await response.json()).error || 'Failed to remove authority signature.');
       setRawSignature(null);
       setSavedSignature(null);
@@ -248,7 +255,9 @@ export const AuthoritySignaturePortal: React.FC = () => {
       setOffsetY(0);
       setRotation(0);
       setCleanBackground(true);
-      setSuccessMsg('Saved authority signature removed successfully. Existing printed cards remain unaffected.');
+      setSuccessMsg(zoneMode
+        ? 'Your signature was removed. The SP’s signature is used again for your officers.'
+        : 'Saved authority signature removed successfully. Existing printed cards remain unaffected.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove authority signature.');
     } finally {
@@ -269,7 +278,7 @@ export const AuthoritySignaturePortal: React.FC = () => {
 
       const finalSignatureUrl = preset ? previewUrl ?? await renderSignature(preset) : null;
 
-      const res = await fetch('/api/config/authority-signature', {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -291,7 +300,9 @@ export const AuthoritySignaturePortal: React.FC = () => {
         setRawSignature(savedPreset?.sourceUrl ?? savedSignature);
       }
 
-      if (applyToUnprinted) {
+      if (zoneMode) {
+        setSuccessMsg('Signature saved. It now prints on the duty passports and ID cards of officers in your areas.');
+      } else if (applyToUnprinted) {
         const count = data.updatedCount ?? 0;
         setSuccessMsg(
           count > 0
@@ -312,8 +323,10 @@ export const AuthoritySignaturePortal: React.FC = () => {
   return (
     <div className="min-w-0 space-y-3 pb-4">
       <OperationsHeader
-        title="Issuing Authority Signature"
-        description={`${officeName} · ${savedSignature ? 'Digital signature active' : 'No signature configured'}`}
+        title={zoneMode ? 'Your Authority Signature' : 'Issuing Authority Signature'}
+        description={zoneMode
+          ? `${user.name} · ${savedSignature ? 'Your signature is used for your officers' : 'Not set: your officers carry the SP’s signature'}`
+          : `${officeName} · ${savedSignature ? 'Digital signature active' : 'No signature configured'}`}
       >
         <PillButton
           variant="outline"
@@ -386,17 +399,21 @@ export const AuthoritySignaturePortal: React.FC = () => {
 
           <div className="space-y-2.5 border-t border-slate-200 pt-3">
             <h4 className="text-sm font-semibold text-police-navy">Save signature</h4>
-            <p className="text-xs text-slate-600">Apply changes to future passes only or include all unprinted passes in your jurisdiction.</p>
+            <p className="text-xs text-slate-600">{zoneMode
+              ? 'Printed instead of the SP’s signature on the duty passports and police ID cards of officers in your zones, sectors and sub-sectors. Remove it to use the SP’s signature again.'
+              : 'Apply changes to future passes only or include all unprinted passes in your jurisdiction.'}</p>
             <div className="flex flex-wrap items-center gap-2">
               <PillButton variant="primary" size="sm" icon={<ShieldCheck aria-hidden="true" className="size-3.5" />} disabled={loading || fetching || !authorityName.trim()} onClick={() => void handleSave(false)}>
-                {busyAction === 'save' ? 'Saving…' : 'Save for future passes'}
+                {busyAction === 'save' ? 'Saving…' : zoneMode ? 'Save signature' : 'Save for future passes'}
               </PillButton>
-              <PillButton variant="crimson" size="sm" icon={<Layers aria-hidden="true" className="size-3.5" />} disabled={loading || fetching || !authorityName.trim()} onClick={() => void handleSave(true)}>
+              {!zoneMode && <PillButton variant="crimson" size="sm" icon={<Layers aria-hidden="true" className="size-3.5" />} disabled={loading || fetching || !authorityName.trim()} onClick={() => void handleSave(true)}>
                 {busyAction === 'apply' ? 'Applying…' : 'Apply to unprinted passes'}
-              </PillButton>
+              </PillButton>}
               {savedSignature && confirmRemove && (
                 <span role="alert" className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
-                  <span className="min-w-0 flex-1">Remove the saved authority signature? Cards already printed keep their signature.</span>
+                  <span className="min-w-0 flex-1">{zoneMode
+                    ? 'Remove your signature? Your officers’ passports and ID cards will carry the SP’s signature again.'
+                    : 'Remove the saved authority signature? Cards already printed keep their signature.'}</span>
                   <PillButton variant="crimson" size="sm" disabled={loading || fetching} onClick={() => void handleRemove()}>Yes, remove</PillButton>
                   <PillButton variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>Cancel</PillButton>
                 </span>

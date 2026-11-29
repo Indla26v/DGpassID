@@ -3,23 +3,7 @@ import { createHash } from 'node:crypto';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { canAccessOffice, isOfficeId } from '@/core/domain/offices';
-import type { SignaturePreset } from '@/core/interfaces/config-repository.interface';
-
-function isSignatureImage(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 1_800_000 &&
-    /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value);
-}
-
-function isSignaturePreset(value: unknown): value is SignaturePreset {
-  if (!value || typeof value !== 'object') return false;
-  const preset = value as Partial<SignaturePreset>;
-  const within = (number: unknown, min: number, max: number) =>
-    typeof number === 'number' && Number.isFinite(number) && number >= min && number <= max;
-  return isSignatureImage(preset.sourceUrl) &&
-    typeof preset.fittedSource === 'boolean' && typeof preset.cleanBackground === 'boolean' &&
-    within(preset.scale, 0.4, 2.8) && within(preset.offsetX, -45, 45) &&
-    within(preset.offsetY, -25, 25) && within(preset.rotation, -15, 15);
-}
+import { isSignatureImage, isSignaturePreset } from '@/lib/signature-validation';
 
 export async function DELETE(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);

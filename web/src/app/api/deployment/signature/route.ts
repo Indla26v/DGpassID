@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
 import { services } from '@/core/services/service-container';
+import { getOwnSignature } from '@/modules/deployment/zone-signatures.repository';
 
 /** Read only: the SP's saved name and signature, printed on every duty passport (for the editor preview). */
 export async function GET(req: Request) {
@@ -11,6 +12,14 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Duty passports are managed by the District SP office.' }, { status: 403 });
   }
   try {
+    // A zone / sector login that saved its own signature signs its officers' passports.
+    const own = auth.user.role === 'BANDOBAST_OFFICER' ? await getOwnSignature(auth.user.id) : null;
+    if (own?.signatureUrl) {
+      return NextResponse.json(
+        { name: own.name, title: own.title, signatureUrl: own.signatureUrl, own: true },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     const authority = await services.configRepository.getAuthoritySignature('district');
     return NextResponse.json(
       { name: authority.name, signatureUrl: authority.signatureUrl?.startsWith('data:image/') ? authority.signatureUrl : null },

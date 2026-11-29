@@ -30,7 +30,7 @@ const QR_SIZE = 27;
 const QR_ROWS = 4;
 
 export interface PassportSignature {
-  /** PNG / JPEG data URL of the SP's saved authority signature, or null. */
+  /** PNG / JPEG data URL of the authority signature (the SP's, or the officer's zone / sector login's), or null. */
   imageUrl: string | null;
   /** Name block: the name (bold italic), then the designation lines. */
   lines: string[];
@@ -75,7 +75,8 @@ export function dutyPassportPdf(
   instruction: DutyInstruction,
   officers: PassportOfficer[],
   accounts: ZoneAccount[],
-  signature: PassportSignature,
+  /** One signature for every passport, or the signature for each officer (zone / sector logins can sign their own). */
+  signature: PassportSignature | ((officer: PassportOfficer) => PassportSignature),
   allotments: InchargeAllotment[] = [],
   sectorOfficers: SectorOfficer[] = [],
   localOfficers: InchargeAllotment[] = [],
@@ -88,7 +89,17 @@ export function dutyPassportPdf(
   const { left, right } = loadLogos();
   const crest = doc.getImageProperties(right);
   const crestW = 20 * (crest.width / crest.height);
-  const sign = signature.imageUrl ? doc.getImageProperties(signature.imageUrl) : null;
+  const signatureOf = typeof signature === 'function' ? signature : () => signature;
+  // Each distinct signature image is embedded once.
+  const signImages = new Map<string, { alias: string; properties: ReturnType<typeof doc.getImageProperties> }>();
+  const signImage = (url: string) => {
+    let image = signImages.get(url);
+    if (!image) {
+      image = { alias: `passport-signature-${signImages.size}`, properties: doc.getImageProperties(url) };
+      signImages.set(url, image);
+    }
+    return image;
+  };
   const period = passportPeriodLine(instruction);
   const rows = instructionRows(instruction.entries).map(row => row.map(pdfText));
   const contentW = PAGE_W - MARGIN * 2;
@@ -222,13 +233,15 @@ export function dutyPassportPdf(
     }
     const centre = PAGE_W - MARGIN - 33;
     let rightY = footerTop - 2;
-    if (sign && signature.imageUrl) {
+    const officerSignature = signatureOf(officer);
+    if (officerSignature.imageUrl) {
+      const { alias, properties: sign } = signImage(officerSignature.imageUrl);
       const height = Math.min(13, 40 * (sign.height / sign.width));
       const width = height * (sign.width / sign.height);
-      doc.addImage(signature.imageUrl, sign.fileType, centre - width / 2, rightY - 4, width, height, 'passport-signature', 'FAST');
+      doc.addImage(officerSignature.imageUrl, sign.fileType, centre - width / 2, rightY - 4, width, height, alias, 'FAST');
       rightY += height - 1;
     }
-    signature.lines.forEach((line, lineIndex) => {
+    officerSignature.lines.forEach((line, lineIndex) => {
       rightY = lineIndex === 0
         ? write(line, centre, rightY, 'times', 'bolditalic', 10.5, HEAD, { align: 'center', width: 70 }) + 0.3
         : write(line, centre, rightY, 'times', 'normal', 9.5, INK, { align: 'center', width: 70 });

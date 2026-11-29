@@ -1,7 +1,7 @@
 'use client';
 
 import { FORCE_LABELS, normalizeForce } from '@/core/domain/ranks';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PillButton } from '../common/PillButton';
 import { parsePolicePersonnel, readPolicePersonnelPhoto, type PolicePersonnelRow } from '@/lib/police-personnel-import';
 import { photoBlob, resolveReviewPhoto, personnelDetailsIssue, type PhotoOverride } from '@/lib/personnel-import-review';
@@ -30,6 +30,64 @@ interface WaveImportCenterProps {
 }
 
 const PAGE_SIZE = 10;
+/** Rows per import request: small enough for the progress bar to move smoothly. */
+const IMPORT_BATCH_ROWS = 25;
+
+interface ImportProgress {
+  phase: 'photos' | 'saving' | 'history';
+  done: number;
+  total: number;
+  created: number;
+  updated: number;
+  problems: number;
+  startedAt: number;
+  stopping: boolean;
+}
+
+const PHASE_LABELS: Record<ImportProgress['phase'], string> = {
+  photos: 'Preparing photos', saving: 'Saving officers', history: 'Saving history',
+};
+
+const duration = (ms: number) => {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+};
+
+/** Live import progress: bar, step, counts, elapsed and estimated time left, and Stop. */
+function ImportProgressPanel({ progress, onStop }: { progress: ImportProgress; onStop: () => void }) {
+  const percent = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  const elapsed = Date.now() - progress.startedAt;
+  const left = progress.done > 0 && progress.done < progress.total
+    ? (elapsed / progress.done) * (progress.total - progress.done) : null;
+  return (
+    <div role="status" aria-live="polite" className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-2 font-bold text-police-navy">
+          <RefreshCw aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+          {progress.stopping ? 'Stopping after this batch…' : PHASE_LABELS[progress.phase]}
+        </span>
+        <span className="font-semibold tabular-nums text-slate-700">
+          {progress.done.toLocaleString()} / {progress.total.toLocaleString()} officers · {percent}%
+        </span>
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
+        <div className="h-full rounded-full bg-police-crimson transition-[width] duration-500" style={{ width: `${percent}%` }} />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span className="tabular-nums">
+          <strong className="text-emerald-700">{progress.created}</strong> new · <strong className="text-blue-700">{progress.updated}</strong> updated
+          {' · '}<strong className={progress.problems ? 'text-amber-700' : ''}>{progress.problems}</strong> with problems
+        </span>
+        <span className="tabular-nums">
+          {duration(elapsed)} elapsed{left !== null ? ` · about ${duration(left)} left` : ''}
+        </span>
+        <PillButton size="sm" variant="outline" disabled={progress.stopping || progress.phase === 'history'} onClick={onStop}>
+          Stop import
+        </PillButton>
+      </div>
+    </div>
+  );
+}
 const personnelExtensions = '.xlsx,.xls,.csv';
 const photoLabels = {
   embedded: 'Embedded', chosen: 'Selected', replacement: 'Replacement',
@@ -59,6 +117,16 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
   const [historyRevision, setHistoryRevision] = useState(0);
   const [historyError, setHistoryError] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // Live progress while importing, and the Stop request (finishes the batch being saved, then stops).
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [stopNotice, setStopNotice] = useState('');
+  const stopRef = useRef(false);
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (!progress) return;
+    const timer = window.setInterval(() => setClock(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [progress]);
   const [uploadResult, setUploadResult] = useState<{
     created: number;
     updated: number;
@@ -157,6 +225,7 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
   const handleUploadFile = async () => {
     if (!selectedFile || !candidates.length || isUploading) return;
     setIsUploading(true);
+    setStopNotice('');
     setUploadError(null);
     setUploadResult(null);
     setHistoryError('');
@@ -173,10 +242,46 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
       if (entry.issues.length < 6) entry.issues.push(issue.slice(0, 300));
       flagged.set(sourceRow, entry);
     };
-    const batch: { sourceRow: number; json: string }[] = [];
-    let batchSize = 0;
+    type Prepared = { sourceRow: number; json: string };
+    stopRef.current = false;
+    const startedAt = Date.now();
+    let done = 0;
+    const report = (phase: ImportProgress['phase']) => setProgress({
+      phase, done, total: candidates.length, created, updated,
+      problems: Object.keys(errors).length + flagged.size, startedAt, stopping: stopRef.current,
+    });
+    report('photos');
 
-    const submit = async () => {
+    // Photos are prepared four at a time; the officer record is the same JSON as before.
+    const prepare = async (items: typeof candidates): Promise<Prepared[]> => {
+      const out: Prepared[] = new Array(items.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(4, items.length) }, async () => {
+        while (next < items.length) {
+          const index = next++;
+          const { row: { record, sourceRow, dutyEdited }, photo } = items[index];
+          let photoUrl = photo.kind === 'link' ? photo.url : undefined;
+          // A photo that needs checking is left out; the officer is imported and the photo captured at the desk.
+          const photoFile = photo.kind === 'review' ? null : photoBlob(photo);
+          if (photoFile) {
+            try {
+              photoUrl = await readPolicePersonnelPhoto(photoFile);
+            } catch {
+              photoUrl = undefined;
+            }
+          }
+          // Duty columns are optional: rows without them keep any existing allotment.
+          const { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name, ...officer } = record;
+          const duty = dutyEdited || police_zone || police_sector_number || police_sector_name
+            ? { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name }
+            : {};
+          out[index] = { sourceRow, json: JSON.stringify({ ...officer, ...duty, photo_url: photoUrl }) };
+        }
+      }));
+      return out;
+    };
+
+    const submit = async (batch: Prepared[]) => {
       if (!batch.length) return;
       const response = await fetch('/api/passes', {
         method: 'POST',
@@ -204,34 +309,36 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
       }
       created += result.created;
       updated += result.updated;
-      batch.length = 0;
-      batchSize = 0;
+      done += batch.length;
+      report('saving');
     };
 
     try {
-      for (const { row: { record, sourceRow, dutyEdited }, photo } of candidates) {
-        let photoUrl = photo.kind === 'link' ? photo.url : undefined;
-        // A photo that needs checking is left out; the officer is imported and the photo captured at the desk.
-        const photoFile = photo.kind === 'review' ? null : photoBlob(photo);
-        if (photoFile) {
-          try {
-            photoUrl = await readPolicePersonnelPhoto(photoFile);
-          } catch {
-            photoUrl = undefined;
+      // Batches of 25 rows (smaller if the photos pass 1.5 MB). The next batch's photos are prepared while the
+      // current batch is being saved; batches are still saved one after another, in file order.
+      const chunks: (typeof candidates)[] = [];
+      for (let i = 0; i < candidates.length; i += IMPORT_BATCH_ROWS) chunks.push(candidates.slice(i, i + IMPORT_BATCH_ROWS));
+      let preparing = chunks.length ? prepare(chunks[0]) : null;
+      for (let index = 0; index < chunks.length && preparing; index++) {
+        const prepared = await preparing;
+        preparing = index + 1 < chunks.length && !stopRef.current ? prepare(chunks[index + 1]) : null;
+        report('saving');
+        let batch: Prepared[] = [];
+        let batchSize = 0;
+        for (const item of prepared) {
+          if (batch.length && batchSize + item.json.length > 1_500_000) {
+            await submit(batch);
+            batch = [];
+            batchSize = 0;
           }
+          batch.push(item);
+          batchSize += item.json.length;
         }
-
-        // Duty columns are optional: rows without them keep any existing allotment.
-        const { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name, ...officer } = record;
-        const duty = dutyEdited || police_zone || police_sector_number || police_sector_name
-          ? { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name }
-          : {};
-        const json = JSON.stringify({ ...officer, ...duty, photo_url: photoUrl });
-        if (batch.length >= 100 || batchSize + json.length > 1_500_000) await submit();
-        batch.push({ sourceRow, json });
-        batchSize += json.length;
+        await submit(batch);
+        // Stop: the batch in progress is finished, then the import ends; Resume continues from the next row.
+        if (stopRef.current) break;
       }
-      await submit();
+      report('history');
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Import stopped. Try again.');
     } finally {
@@ -279,6 +386,11 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
       } catch {
         setHistoryError('Could not save this import summary to history.');
       }
+      if (stopRef.current && done < candidates.length) {
+        setStopNotice(`Import stopped after ${done} of ${candidates.length} officers. The remaining rows are still listed below: import them now, or later from Import history.`);
+      }
+      stopRef.current = false;
+      setProgress(null);
       setIsUploading(false);
     }
   };
@@ -472,6 +584,19 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
       {reviewRow && (
         <PersonnelRowReview key={reviewRow.sourceRow} row={reviewRow} photoOverride={photoOverrides[reviewRow.sourceRow]}
           onClose={() => setReviewRow(null)} onSave={saveRow} />
+      )}
+
+      {progress && (
+        <ImportProgressPanel progress={progress} onStop={() => {
+          stopRef.current = true;
+          setProgress(current => current && { ...current, stopping: true });
+        }} />
+      )}
+      {stopNotice && (
+        <div role="status" className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          <span>{stopNotice}</span>
+        </div>
       )}
 
       {/* Upload Error Alert */}

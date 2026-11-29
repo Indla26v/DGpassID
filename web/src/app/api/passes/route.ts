@@ -161,6 +161,9 @@ async function handlePOST(req: Request) {
         .then(res => res.rows).catch(() => []);
       const flags: string[] = [];
       const aadhaarSeen = new Set<string>();
+      // Rows that passed the checks, saved together below; rows that failed, by position.
+      const ready: { row: number; record: Record<string, unknown>; aadhaar: string; rowFlags: string[] }[] = [];
+      const rowErrors = new Map<number, string>();
 
       for (let i = 0; i < body.records.length; i++) {
         const record = body.records[i];
@@ -263,26 +266,32 @@ async function handlePOST(req: Request) {
           sanitized.gate_zone_b = (sanitized.zone_b && sanitized.institution) ? getDefaultGate(sanitized.institution as string, 'B') : undefined;
           sanitized.gate_zone_c = (sanitized.zone_c && sanitized.institution) ? getDefaultGate(sanitized.institution as string, 'C') : undefined;
 
-          if (sanitized.pass_type === 'POLICE_FORCE') {
-            const upsertRes = await services.passRepository.upsertPolicePass(sanitized, auth.user, { aadhaarConflictAsNew: allowIncomplete });
-            if (upsertRes.conflictWith) {
-              rowFlags.push(`Aadhaar ending ${aadhaar.slice(-4)} differs from ${upsertRes.conflictWith}, an officer with the same name and G.No / mobile: imported as a separate officer, check for a duplicate`);
-            }
-            if (upsertRes.isNew) {
-              created++;
-            } else {
-              updated++;
-            }
-            if (rowFlags.length) flags.push(`Row ${i + 1}: ${rowFlags.join(' | ')}`);
-          } else {
-            await services.passRepository.create(sanitized, auth.user);
-            created++;
-          }
+          ready.push({ row: i, record: sanitized, aadhaar, rowFlags });
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : 'Invalid record.';
-          errors.push(`Row ${i + 1}: ${msg}`);
+          rowErrors.set(i, `Row ${i + 1}: ${msg}`);
         }
       }
+
+      // Every valid row is saved in one go (one transaction, officers looked up once), in file order.
+      const outcomes = ready.length
+        ? await services.passRepository.importPolicePasses(ready.map(item => item.record), auth.user, { aadhaarConflictAsNew: allowIncomplete })
+        : [];
+      ready.forEach(({ row, aadhaar, rowFlags }, index) => {
+        const outcome = outcomes[index];
+        if (!outcome || 'error' in outcome) {
+          rowErrors.set(row, `Row ${row + 1}: ${outcome?.error ?? 'Invalid record.'}`);
+          return;
+        }
+        if (outcome.conflictWith) {
+          rowFlags.push(`Aadhaar ending ${aadhaar.slice(-4)} differs from ${outcome.conflictWith}, an officer with the same name and G.No / mobile: imported as a separate officer, check for a duplicate`);
+        }
+        if (outcome.isNew) created++;
+        else updated++;
+        if (rowFlags.length) flags.push(`Row ${row + 1}: ${rowFlags.join(' | ')}`);
+      });
+      errors.push(...[...rowErrors.entries()].sort(([a], [b]) => a - b).map(([, message]) => message));
+      flags.sort((a, b) => Number(/^Row (\d+)/.exec(a)?.[1]) - Number(/^Row (\d+)/.exec(b)?.[1]));
 
       return NextResponse.json({ created, updated, total: created + updated, errors, warnings, flags }, { status: 201 });
     }
