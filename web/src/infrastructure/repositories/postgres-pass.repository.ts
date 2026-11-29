@@ -42,6 +42,16 @@ const passListFields = `id, office_id, pass_number, pass_type, full_name, father
   is_imported, status, printed_count, last_printed_at, last_printed_by, approved_by,
   approved_at, created_at, updated_at,
   COALESCE(BTRIM(photo_url) ~ '^(data:image/|https?://|/|blob:|neon:)', false) AS "hasPhoto"`;
+/**
+ * Police Directory rows: only what the table and its row actions read. Opening an officer (edit, ID card) loads the
+ * full record from /api/passes/[id], and print batches use only the ids.
+ */
+const policeDirectoryFields = `id, pass_number, pass_type, is_imported, full_name, rank, designation_or_trade,
+  police_id_number, police_unit_district, institution_other, mobile_number,
+  police_zone, police_sector_number, police_sector_name, police_custom_sector, police_point_code, police_point_name,
+  security_component, distribution_status, collected_by_officer, collected_at, status, printed_count, last_printed_at,
+  updated_at,
+  COALESCE(BTRIM(photo_url) ~ '^(data:image/|https?://|/|blob:|neon:)', false) AS "hasPhoto"`;
 
 const VALID_PASS_COLUMNS = new Set([
   'pass_number',
@@ -350,7 +360,8 @@ export class PostgresPassRepository implements IPassRepository {
     );
     const total = parseInt(countRes.rows[0]?.total || '0', 10);
 
-    const limit = Math.min(Math.max(options.limit || 50, 1), 500);
+    // 100 is the most any screen asks for (police print batch); the lists page 25 at a time.
+    const limit = Math.min(Math.max(options.limit || 50, 1), 100);
     const offset = Math.max(options.offset || 0, 0);
 
     const queryParams = [...params, limit, offset];
@@ -358,7 +369,7 @@ export class PostgresPassRepository implements IPassRepository {
     const offsetIndex = params.length + 2;
     const orderBy = options.recentlyUpdated ? 'passes.updated_at' : 'passes.created_at';
     const dataRes = await query<PassEntity>(
-      `SELECT ${passListFields}
+      `SELECT ${options.passType === 'POLICE_FORCE' && !isQueue ? policeDirectoryFields : passListFields}
        FROM passes${whereClause} ORDER BY ${orderBy} DESC, passes.id DESC LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
       queryParams
     );

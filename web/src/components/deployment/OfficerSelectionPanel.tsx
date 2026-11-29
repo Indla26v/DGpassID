@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, RotateCcw, Search, Shuffle, Send, Undo2, UserPlus } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
@@ -11,10 +11,10 @@ import { policeZones } from '@/core/domain/police-zones';
 import { AP_DISTRICTS, POLICE_SPECIAL_UNITS } from '@/core/domain/districts';
 import { ASI_HC_GROUP, displayRank, FORCE_CATEGORIES, FORCE_LABELS, rankGroupOf, RANK_GROUPS } from '@/core/domain/ranks';
 import { ageBand, asiHcTargets, compositionOf } from '@/modules/deployment/selection';
-import type { DeploymentOfficer } from '@/modules/deployment/deployment.repository';
+import type { SelectionPoolRow } from '@/modules/deployment/deployment.repository';
 import { AllotDialog } from './AllotDialog';
 
-type PoolOfficer = DeploymentOfficer & { age: number | null };
+type PoolOfficer = Omit<SelectionPoolRow, 'date_of_birth' | 'age_years'> & { age: number | null };
 
 interface AutoSelection {
   requested: number;
@@ -57,7 +57,11 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
   const [ageCutoff, setAgeCutoff] = useState<number | null>(null);
 
   // Live pool of matching officers and the SP's ticks.
-  const [pool, setPool] = useState<PoolOfficer[]>([]);
+  // Officers of the chosen rank and districts as sent by the server (filtered below), and the recent ones kept.
+  const [basePool, setBasePool] = useState<PoolOfficer[]>([]);
+  const poolCache = useRef<{ reloadKey: number; pools: Map<string, PoolOfficer[]> }>({ reloadKey: -1, pools: new Map() });
+  // The districts the police-station options were last loaded for.
+  const stationsFor = useRef<string | null>(null);
   const [poolLoading, setPoolLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -91,8 +95,19 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
     return [...all.values()].sort((a, b) => a.localeCompare(b));
   }, [knownDistricts]);
 
-  // Live display: reload matching officers whenever rank, districts or the "already allotted" option change.
+  // Live display. The server is asked only when the rank or districts change (or after an allotment / reload): it sends
+  // every matching officer, allotted ones included. Force, police stations and "already allotted" are applied here.
   useEffect(() => {
+    if (poolCache.current.reloadKey !== reloadKey) poolCache.current = { reloadKey, pools: new Map() };
+    const key = JSON.stringify([rankGroup, [...districts].sort()]);
+    const cached = poolCache.current.pools.get(key);
+    if (cached) {
+      setBasePool(cached);
+      setError('');
+      return;
+    }
+    const districtKey = JSON.stringify([...districts].sort());
+    const withStations = stationsFor.current !== districtKey;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setPoolLoading(true);
@@ -101,17 +116,22 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
         const response = await fetch('/api/deployment/selection', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rankGroup, districts, stations, force, includeAllotted, poolOnly: true }),
+          body: JSON.stringify({ rankGroup, districts, includeAllotted: true, poolOnly: true, withStations }),
           signal: controller.signal,
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Could not load officers.');
         const officers: PoolOfficer[] = data.pool;
-        setPool(officers);
+        const pools = poolCache.current.pools;
+        pools.set(key, officers);
+        // Keep the 5 most recent rank / district choices.
+        while (pools.size > 5) pools.delete(pools.keys().next().value as string);
+        setBasePool(officers);
         setAgeCutoff(current => current ?? data.ageCutoffYears);
-        setRecordedStations(data.stationOptions ?? []);
-        const ids = new Set(officers.map(officer => officer.id));
-        setSelected(current => new Set([...current].filter(id => ids.has(id))));
+        if (withStations) {
+          stationsFor.current = districtKey;
+          setRecordedStations(data.stationOptions ?? []);
+        }
       } catch (err) {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load officers.');
       } finally {
@@ -119,7 +139,21 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
       }
     }, 250);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [rankGroup, districts, stations, force, includeAllotted, reloadKey]);
+  }, [rankGroup, districts, reloadKey]);
+
+  // The officers matching every filter (same matching as the server's selection).
+  const pool = useMemo(() => {
+    const stationKeys = new Set(stations.map(stationKey));
+    return basePool.filter(officer => (includeAllotted || !officer.police_zone?.trim()) &&
+      (!force || officer.force_category === force) &&
+      (!stationKeys.size || stationKeys.has(stationKey(officer.police_station))));
+  }, [basePool, includeAllotted, force, stations]);
+
+  // Ticks stay only on officers still in the list.
+  useEffect(() => {
+    const ids = new Set(pool.map(officer => officer.id));
+    setSelected(current => [...current].every(id => ids.has(id)) ? current : new Set([...current].filter(id => ids.has(id))));
+  }, [pool]);
 
   // A new rank or district set starts a fresh selection.
   useEffect(() => {
@@ -186,7 +220,10 @@ export function OfficerSelectionPanel({ knownDistricts, onAllotted }: { knownDis
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not select officers.');
-      setPool(data.pool);
+      // The pick comes without the pool. If it names officers this list does not have (records changed meanwhile),
+      // the list is reloaded so they show.
+      const shown = new Set(pool.map(officer => officer.id));
+      if ((data.selectedIds as string[]).some(id => !shown.has(id))) setReloadKey(key => key + 1);
       setSelected(new Set(data.selectedIds));
       setBeforeAuto(previous);
       setAutoSelection({ requested: data.requested, shortfall: data.shortfall, notes: data.notes });

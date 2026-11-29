@@ -39,11 +39,13 @@ async function handlePOST(req: Request) {
     const pool = await listSelectionPool([...group.ranks], districts, Boolean(body.includeAllotted), body.force || undefined, stations);
     const ages = new Map(pool.map(officer => [officer.id, officerAge(officer)]));
     if (poolOnly) {
+      // Only what the list shows; the age replaces the date of birth it is worked out from.
       return NextResponse.json({
         ageCutoffYears: cutoff,
-        stationOptions: await listPoliceStations(districts),
+        // Stations depend only on the districts, so the panel asks for them only when those change.
+        ...(body.withStations === true ? { stationOptions: await listPoliceStations(districts) } : {}),
         poolSize: pool.length,
-        pool: pool.map(officer => ({ ...officer, age: ages.get(officer.id) ?? null })),
+        pool: pool.map(({ date_of_birth: _dob, age_years: _age, ...officer }) => ({ ...officer, age: ages.get(officer.id) ?? null })),
       });
     }
     const result = selectOfficers(
@@ -55,11 +57,8 @@ async function handlePOST(req: Request) {
       // Officers already ticked by hand stay in the selection and count toward the number.
       Array.isArray(body.keepIds) ? body.keepIds.filter((id: unknown) => typeof id === 'string').slice(0, 5000) : [],
     );
-    return NextResponse.json({
-      ...result,
-      ageCutoffYears: cutoff,
-      pool: pool.map(officer => ({ ...officer, age: ages.get(officer.id) ?? null })),
-    });
+    // The panel already holds the pool, so only the pick is returned.
+    return NextResponse.json({ ...result, ageCutoffYears: cutoff });
   } catch (error) {
     console.error('Officer selection error:', error);
     return NextResponse.json({ error: 'Could not select officers.' }, { status: 500 });

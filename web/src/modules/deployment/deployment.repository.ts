@@ -70,7 +70,14 @@ export async function listPoliceStations(districts: string[]): Promise<string[]>
   return res.rows.map(row => row.station);
 }
 
-export async function listSelectionPool(ranks: string[], districts: string[], includeAllotted: boolean, force?: string, stations: string[] = []): Promise<DeploymentOfficer[]> {
+/** Officer Selection rows: only what the selection list and the allot dialog show (plus what the age is worked out from). */
+export type SelectionPoolRow = Pick<DeploymentOfficer, 'id' | 'full_name' | 'rank' | 'police_id_number' | 'district' |
+  'mobile_number' | 'force_category' | 'police_station' | 'police_zone' | 'police_sector_number' | 'police_sector_name' |
+  'date_of_birth' | 'age_years'>;
+const selectionPoolFields = `id, full_name, rank, police_id_number, ${policeDistrictSql} AS district, mobile_number,
+  force_category, police_station, police_zone, police_sector_number, police_sector_name, date_of_birth, age_years`;
+
+export async function listSelectionPool(ranks: string[], districts: string[], includeAllotted: boolean, force?: string, stations: string[] = []): Promise<SelectionPoolRow[]> {
   const params: unknown[] = [ranks.map(rank => rank.toUpperCase())];
   const where = [
     "pass_type = 'POLICE_FORCE'", projectSql(),
@@ -90,8 +97,8 @@ export async function listSelectionPool(ranks: string[], districts: string[], in
     where.push(`REGEXP_REPLACE(LOWER(COALESCE(police_station, '')), '[^a-z0-9]', '', 'g') = ANY($${params.length}::text[])`);
   }
   if (!includeAllotted) where.push("NULLIF(BTRIM(police_zone), '') IS NULL");
-  const res = await query<DeploymentOfficer>(
-    `SELECT ${officerFields} FROM passes WHERE ${where.join(' AND ')} ORDER BY full_name LIMIT 20000`,
+  const res = await query<SelectionPoolRow>(
+    `SELECT ${selectionPoolFields} FROM passes WHERE ${where.join(' AND ')} ORDER BY full_name, id LIMIT 20000`,
     params,
   );
   return res.rows;
