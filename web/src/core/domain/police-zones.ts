@@ -69,7 +69,26 @@ export function formatPoliceSectorAccess(
   };
 }
 
-const normalizeDutyName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Apostrophes are dropped ("it’s" = "its"), and the scheme's own spelling "Accomodations" counts as "Accommodations".
+const normalizeDutyName = (value: string) => value.toLowerCase().replace(/['’‘`]/g, '')
+  .replace(/accomodation/g, 'accommodation').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * A duty cell as written in scheme documents: en / em dashes become "-", curly quotes plain, and a trailing
+ * "(2 shifts)" note is dropped ("Sector-1(A) IISER main gate and inside (2 Shifts)").
+ */
+const cleanDutyValue = (value: string) => value.replace(/[–—‒−]/g, '-').replace(/[’‘`]/g, "'")
+  .replace(/\s*\((?:\d+|two|three)\s*shifts?\)\s*$/i, '').replace(/\s+/g, ' ').trim();
+
+/** A zone given by name: its name, its name with the subtitle ("Venues (IISER and IIT)"), or a name starting with it. */
+const zoneByName = (value: string) => {
+  const wanted = normalizeDutyName(value);
+  if (!wanted) return undefined;
+  const zones = policeZones();
+  return zones.find(item => normalizeDutyName(item.name) === wanted || normalizeDutyName(item.id) === wanted ||
+      normalizeDutyName(`${item.name} ${item.subtitle ?? ''}`) === wanted || normalizeDutyName(value.replace(/\(.*\)/g, '')) === normalizeDutyName(item.name))
+    ?? zones.find(item => wanted.startsWith(`${normalizeDutyName(item.name)} `));
+};
 
 const romanDutyNumbers = [
   'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
@@ -120,16 +139,24 @@ export interface ParsedDutyAssignment {
   police_point_name: string;
 }
 
-const findSubSector = (sector: PoliceSectorItem, value: string) => {
+const findSubSector = (sector: PoliceSectorItem, raw: string) => {
   const subs = sector.subSectors ?? [];
+  // "Sector-1(A): Route BB ..." and "1(A)-Hon'ble Prime Minister of India" name the sub-sector by its code.
+  const value = cleanDutyValue(raw).replace(/^sector\s*-?\s*/i, '');
   const wanted = normalizeDutyName(value);
   if (!wanted) return undefined;
-  const byName = subs.find(name => normalizeDutyName(name) === wanted ||
-    normalizeDutyName(name.replace(/^\d+\(\w\)\s*/, '')) === wanted);
+  const withoutCode = (name: string) => normalizeDutyName(name.replace(/^\d+\(\w\)\s*/, ''));
+  const byName = subs.find(name => normalizeDutyName(name) === wanted || withoutCode(name) === wanted);
   if (byName) return byName;
-  const code = value.match(/^(?:(\d+)\s*)?\(?([a-z])\)?(?:\s*[:–—-]\s*.*)?$/i);
+  const code = value.match(/^(?:(\d+)\s*)?\(?([a-z])\)?(?=$|[\s:,.-])/i);
   if (code && (!code[1] || 'Sector ' + code[1] === sector.number)) {
-    return subs.find(name => new RegExp(`^\\d+\\(${code[2]}\\)`, 'i').test(name));
+    const byCode = subs.find(name => new RegExp(`^\\d+\\(${code[2]}\\)`, 'i').test(name));
+    if (byCode) return byCode;
+  }
+  // A distinctive part of the name ("ASC teams"), only when exactly one sub-sector has it.
+  if (wanted.length >= 4) {
+    const partial = subs.filter(name => ` ${withoutCode(name)} `.includes(` ${wanted} `) || ` ${wanted} `.includes(` ${withoutCode(name)} `));
+    if (partial.length === 1) return partial[0];
   }
   return undefined;
 };
@@ -149,15 +176,15 @@ export function parsePoliceDutyAssignment(
   const result: ParsedDutyAssignment = {
     dutyWarning: '', police_zone: '', police_sector_number: '', police_sector_name: '', police_point_code: '', police_point_name: '',
   };
-  const values = [zoneValue, sectorValue, sectorNameValue, subSectorValue, pointValue].map(value => value.trim());
+  const values = [zoneValue, sectorValue, sectorNameValue, subSectorValue, pointValue].map(value => cleanDutyValue(value));
   [zoneValue, sectorValue, sectorNameValue, subSectorValue, pointValue] = values;
   if (!values.some(Boolean)) return result;
 
-  const zoneCode = zoneValue.match(/^(?:zone[\s-]*(?:(?:no\.?|number|#)[\s.:-]*)?)?(\d+|[ivx]+)(?:\s*[:–—-]\s*(.+))?$/i);
+  // "2", "II", "Zone-2", "Zone 2: Venues", "Zone - 2 Venues (IISER and IIT)", or the zone's name.
+  const zoneCode = zoneValue.match(/^(?:zone\s*[-:.#]?\s*(?:(?:no\.?|number)\s*[-:.]?\s*)?)?(\d+|[ivx]+)(?![a-z0-9])\s*[-:.,]?\s*(.*)$/i);
   const zone = zoneCode
     ? policeZones().find(item => item.number === dutyNumber(zoneCode[1]))
-    : policeZones().find(item => normalizeDutyName(item.name) === normalizeDutyName(zoneValue) ||
-      normalizeDutyName(item.id) === normalizeDutyName(zoneValue));
+    : zoneByName(zoneValue);
   if (!zone) {
     result.dutyWarning = zoneValue
       ? `Zone "${zoneValue}" is not in the bandobast scheme. Imported without a duty posting.`
@@ -166,13 +193,13 @@ export function parsePoliceDutyAssignment(
   }
   result.police_zone = zone.name;
   const warnings: string[] = [];
-  if (zoneCode?.[2] && normalizeDutyName(zoneCode[2]) !== normalizeDutyName(zone.name)) {
+  if (zoneCode?.[2] && zoneByName(zoneCode[2]) !== zone) {
     warnings.push(`Zone name "${zoneCode[2]}" differs from Zone ${zone.number}: ${zone.name}; the zone number was used.`);
   }
 
   // Sector: by number ("1", "I", "Sector-1", "Sector 1(A)") or by sector / sub-sector name.
-  const sectorCode = sectorValue.match(/^(?:sector[\s-]*(?:(?:no\.?|number|#)[\s.:-]*)?)?(\d+|[ivx]+)\s*(?:\(([a-z])\)|-?\s*([a-z])(?=\s*(?:[:–—-]|$)))?(?:\s*[:–—-]\s*(.+))?$/i);
-  const nameCandidates = [sectorNameValue, sectorCode ? sectorCode[4] ?? '' : sectorValue].filter(Boolean);
+  // "1", "I", "Sector-1", "Sector 1(A)", "Sector-10, TOWN TRAFFIC", "Sector - 1 - IISER ...", "Sector 1 AR Component".
+  const sectorCode = sectorValue.match(/^(?:sector\s*[-:.#]?\s*(?:(?:no\.?|number)\s*[-:.]?\s*)?)?(\d+|[ivx]+)(?![a-z0-9])\s*(?:\(([a-z])\)|-?\s*([a-z])(?=\s*(?:[-:,.]|$)))?\s*[-:,.]?\s*(.*)$/i);  const nameCandidates = [sectorNameValue, sectorCode ? sectorCode[4] ?? '' : sectorValue].filter(Boolean);
   let sector = sectorCode ? zone.sectors.find(item => item.number === 'Sector ' + dutyNumber(sectorCode[1])) : undefined;
   if (!sector && nameCandidates.length) {
     sector = zone.sectors.find(item => nameCandidates.some(value =>

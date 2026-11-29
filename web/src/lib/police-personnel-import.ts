@@ -49,6 +49,14 @@ const headerPatterns: Partial<Record<keyof typeof columns, RegExp[]>> = {
   date_of_birth: [/birth/, /^dob/],
   force_category: [/^force/],
   photo: [/photo/, /image/, /picture/, /^pic/],
+  // Duty columns ("Zone No.", "Bandobust Zone", "Sub Sector Name", "Duty Point Name" ...). Sub-sector is tested before
+  // sector so "Sub-sector" is never read as the sector.
+  police_sub_sector: [/^subsector/, /^sub(division|area)/],
+  police_zone_number: [/^zone(no|num|number|code|id)$/],
+  police_zone: [/^(bandobu?st|police|duty)?zone(name)?$/, /^zone/],
+  police_sector_number: [/^(bandobu?st|police|duty)?sector(no|num|number|code|id)?$/],
+  police_sector_name: [/^sectorname/, /^sector/],
+  police_point: [/point/, /^placeofduty/, /^dutyplace/],
 };
 
 // "Zone (optional)" and "Zone" are the same column.
