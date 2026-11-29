@@ -53,6 +53,35 @@ const child = (node: Element, name: string) => Array.from(node.children).find(it
 const relatedId = (node: Element, name: string) =>
   Array.from(node.attributes).find(attribute => attribute.localName === name && attribute.namespaceURI)?.value ?? '';
 
+const EMU_PER_POINT = 12700;
+
+/** Row positions on the sheet in EMU, from the row heights (custom heights, else the sheet's default). */
+function rowLocator(worksheet: Document) {
+  const format = byName(worksheet, 'sheetFormatPr').item(0);
+  const defaultHeight = (Number(format?.getAttribute('defaultRowHeight')) || 15) * EMU_PER_POINT;
+  const heights = new Map<number, number>();
+  for (const row of Array.from(byName(worksheet, 'row'))) {
+    const index = Number(row.getAttribute('r')) - 1;
+    const height = Number(row.getAttribute('ht'));
+    if (index >= 0 && height > 0) heights.set(index, height * EMU_PER_POINT);
+  }
+  const height = (index: number) => heights.get(index) ?? defaultHeight;
+  const tops = [0];
+  const top = (index: number) => {
+    if (!Number.isFinite(index) || index < 0) return 0;
+    while (tops.length <= index) tops.push(tops[tops.length - 1] + height(tops.length - 1));
+    return tops[index];
+  };
+  /** The 0-based row containing a position, searching from a row near it. */
+  const at = (position: number, near: number) => {
+    let index = Number.isFinite(near) && near >= 0 ? near : 0;
+    while (index > 0 && top(index) > position) index -= 1;
+    while (top(index + 1) <= position) index += 1;
+    return index;
+  };
+  return { top, at };
+}
+
 export function readEmbeddedPersonnelPhotos(
   files: WorkbookParts | undefined, sheetName: string, photoColumn: number, sourceRows: ReadonlySet<number>,
 ): Map<number, EmbeddedPersonnelPhoto> {
@@ -70,6 +99,7 @@ export function readEmbeddedPersonnelPhotos(
   if (!worksheet) return results;
   const drawings = relationships(files, sheetPath, 'drawing');
   const picturesByRow = new Map<number, { candidates: PersonnelPicture[]; unreadable: boolean }>();
+  const rowOf = rowLocator(worksheet);
 
   for (const drawing of Array.from(byName(worksheet, 'drawing'))) {
     const drawingPath = drawings.get(relatedId(drawing, 'id'));
@@ -90,9 +120,18 @@ export function readEmbeddedPersonnelPhotos(
         ? byName(picture, 'blip').item(0)
         : fill && child(fill, 'blip');
       if (!topLeft || (!picture && !image)) continue;
-      const row = Number(child(topLeft, 'row')?.textContent ?? NaN) + 1;
+      // A picture belongs to the row its middle is in: pictures often start at the very bottom of the row above.
+      const bottomRight = child(anchor, 'to');
+      const extent = child(anchor, 'ext');
+      const fromRow = Number(child(topLeft, 'row')?.textContent ?? NaN);
+      const fromOffset = Number(child(topLeft, 'rowOff')?.textContent ?? 0);
+      const toPosition = bottomRight
+        ? rowOf.top(Number(child(bottomRight, 'row')?.textContent ?? NaN)) + Number(child(bottomRight, 'rowOff')?.textContent ?? 0)
+        : rowOf.top(fromRow) + fromOffset + Number(extent?.getAttribute('cy') ?? 0);
+      const row = rowOf.at((rowOf.top(fromRow) + fromOffset + toPosition) / 2, fromRow) + 1;
       const column = Number(child(topLeft, 'col')?.textContent ?? NaN);
-      if (column !== photoColumn || !sourceRows.has(row)) continue;
+      const toColumn = bottomRight ? Number(child(bottomRight, 'col')?.textContent ?? NaN) : column;
+      if ((column !== photoColumn && toColumn !== photoColumn) || !sourceRows.has(row)) continue;
 
       const entry = picturesByRow.get(row) ?? { candidates: [], unreadable: false };
       picturesByRow.set(row, entry);

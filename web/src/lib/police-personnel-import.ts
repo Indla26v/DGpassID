@@ -11,7 +11,8 @@ const columns = {
   police_id_number: ['Police ID / Gen No', 'Police ID', 'Police ID Number', 'Gen No', 'GNO', 'G.No', 'Genl No', 'GL No', 'ID Number'],
   police_unit_district: ['District / Unit', 'District or Unit', 'District', 'Unit', 'Police Unit District'],
   mobile_number: ['Mobile Number', 'Mobile', 'Mobile No', 'MOBILENO', 'Phone Number'],
-  govt_id_number: ['Aadhaar Number', 'Aadhaar', 'Aadhar Number', 'Govt ID Number'],
+  govt_id_number: ['Aadhaar Number', 'Aadhaar', 'Aadhar Number', 'Aadhar', 'Aadhaar No', 'Aadhar No', 'Aadhaar Card Number',
+    'Aadhar Card Number', 'Aadhaar Card No', 'Aadhar Card No', 'Govt ID Number'],
   police_zone: ['Zone Name', 'Zone', 'Bandobusth Zone', 'Police Zone'],
   police_zone_number: ['Zone Number', 'Zone No', 'Zone ID', 'Zone Code', 'Bandobusth Zone Number', 'Police Zone Number'],
   police_sector_number: ['Sector Number', 'Sector No', 'Police Sector Number', 'Sector ID', 'Sector Code', 'Sector'],
@@ -25,11 +26,52 @@ const columns = {
   gender: ['Gender', 'Sex'],
   security_component: ['Security Component', 'Component'],
   issuing_counter_id: ['Issuing Counter ID', 'Counter ID', 'Desk'],
-  photo: ['Photograph Reference', 'Photo Reference', 'Photograph', 'Photo', 'Photos', 'Image', 'Photo Filename', 'Photo URL', 'Image URL'],
+  photo: ['Photograph Reference', 'Photo Reference', 'Photograph', 'Photo', 'Photos', 'Image', 'Photo Filename', 'Photo URL', 'Image URL',
+    'Passport Photo', 'Passport Size Photo', 'Passport Photograph'],
 } as const;
+
+/**
+ * Header spellings the names above do not cover ("Aadhar.No", "Cell No", "Officer's Name", "Passport Photo" ...).
+ * Tested on the header in lower case with everything but letters and digits removed, and only for a field with no
+ * exact match above, against columns no other field has taken.
+ */
+const headerPatterns: Partial<Record<keyof typeof columns, RegExp[]>> = {
+  full_name: [/^(full)?names?$/, /^(officer|personnel|employee|staff|person)s?(full)?names?$/,
+    /^(full)?nameof(the)?(officer|personnel|employee|staff|person)s?$/],
+  rank: [/rank/, /desig/],
+  police_id_number: [/^(g|gen|genl|gl|general)(no|number)$/, /policeid/, /^(pc|hc|badge|id|emp|employee)(no|number|id)$/],
+  mobile_number: [/mob/, /^(cell|phone|contact|whatsapp)(no|number|num)?$/],
+  govt_id_number: [/^a+dh?a+r/, /^uid(ai)?(no|number)?$/],
+  police_station: [/policestation/, /^ps(name)?$/, /placeofwork/, /workingplace/, /station/],
+  police_unit_district: [/district/, /^unit/],
+  gender: [/gender/, /^sex$/],
+  age_years: [/^age/],
+  date_of_birth: [/birth/, /^dob/],
+  force_category: [/^force/],
+  photo: [/photo/, /image/, /picture/, /^pic/],
+};
 
 // "Zone (optional)" and "Zone" are the same column.
 const normalizeHeader = (value: unknown) => String(value ?? '').toLowerCase().replace(/\(\s*optional\s*\)/g, '').replace(/[^a-z0-9]/g, '');
+
+/** Column indexes per field: exact names first, then the patterns above for fields still missing. */
+export function matchPersonnelColumns(header: unknown[]): Map<keyof typeof columns, number[]> {
+  const fields = header.map(normalizeHeader);
+  const indexes = new Map((Object.keys(columns) as (keyof typeof columns)[]).map(key => {
+    const aliases = columns[key].map(normalizeHeader);
+    return [key, aliases.map(alias => fields.indexOf(alias)).filter(index => index >= 0)];
+  }));
+  const taken = new Set([...indexes.values()].flat());
+  for (const [key, patterns] of Object.entries(headerPatterns) as [keyof typeof columns, RegExp[]][]) {
+    if (indexes.get(key)?.length) continue;
+    const found = fields.findIndex((field, index) => field && !taken.has(index) && patterns.some(pattern => pattern.test(field)));
+    if (found >= 0) {
+      indexes.set(key, [found]);
+      taken.add(found);
+    }
+  }
+  return indexes;
+}
 export function parsePolicePersonnel(buffer: ArrayBuffer) {
   const workbook = XLSX.read(buffer, { type: 'array', raw: true, bookFiles: true });
   const sheetName = workbook.SheetNames[0];
@@ -39,12 +81,13 @@ export function parsePolicePersonnel(buffer: ArrayBuffer) {
   if (!header || !data.length) throw new Error('Upload a spreadsheet with a header and at least one officer.');
 
   const fields = header.map(normalizeHeader);
-  const indexes = new Map(Object.entries(columns).map(([key, headers]) => {
-    const aliases = headers.map(normalizeHeader);
-    return [key, aliases.map(alias => fields.indexOf(alias)).filter(index => index >= 0)];
-  }));
-  if (['full_name', 'mobile_number', 'govt_id_number'].some(key => !indexes.get(key)?.length)) {
-    throw new Error('Include Full Name, Mobile Number and Aadhaar Number columns.');
+  const indexes = matchPersonnelColumns(header);
+  const required = [['full_name', 'Full Name'], ['mobile_number', 'Mobile Number'], ['govt_id_number', 'Aadhaar Number']] as const;
+  const missing = required.filter(([key]) => !indexes.get(key)?.length).map(([, label]) => label);
+  if (missing.length) {
+    const found = header.map(value => String(value ?? '').trim()).filter(Boolean).join(', ');
+    throw new Error(`No ${missing.join(', ')} column found in the first row of the first sheet. ` +
+      `Include Full Name, Mobile Number and Aadhaar Number columns. Headers found: ${found || 'none'}.`);
   }
   const start = XLSX.utils.decode_range(sheet['!ref'] || 'A1').s;
   const declaredPhotoIndex = indexes.get('photo')?.[0] ?? -1;
