@@ -21,6 +21,7 @@ import { CAMPUS_PRINT_ZONE_REQUIRED, needsCampusPrintZone } from '@/core/domain/
 import { ranksInGroup } from '@/core/domain/ranks';
 import { canPrintPassStatus, POLICE_UNPRINTED_STATUSES, policePrintBlocker } from '@/core/domain/police-print';
 import { query, withTransaction } from '../db/pool';
+import { deleteStoredPhoto, isStoredPhoto, toStoredPhoto, withPhotoLink, withPhotoLinks } from '@/lib/photo-storage';
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
@@ -40,7 +41,7 @@ const passListFields = `id, office_id, pass_number, pass_type, full_name, father
   authority_name, authority_title, has_hologram, has_official_seal, verification_token, qr_payload,
   is_imported, status, printed_count, last_printed_at, last_printed_by, approved_by,
   approved_at, created_at, updated_at,
-  COALESCE(BTRIM(photo_url) ~ '^(data:image/|https?://|/|blob:)', false) AS "hasPhoto"`;
+  COALESCE(BTRIM(photo_url) ~ '^(data:image/|https?://|/|blob:|neon:)', false) AS "hasPhoto"`;
 
 const VALID_PASS_COLUMNS = new Set([
   'pass_number',
@@ -167,7 +168,7 @@ export class PostgresPassRepository implements IPassRepository {
       params,
       client,
     );
-    return res.rows;
+    return withPhotoLinks(res.rows);
   }
 
   async findByPassNumber(passNumber: string, actor: SessionUser): Promise<PassEntity | null> {
@@ -181,7 +182,7 @@ export class PostgresPassRepository implements IPassRepository {
        WHERE p.pass_number = $1 AND pass_office_visible($2, p.office_id)`,
       [passNumber, officeScope(actor)]
     );
-    return res.rows[0] || null;
+    return withPhotoLink(res.rows[0] || null);
   }
 
   async findByVerificationToken(token: string, actor: SessionUser): Promise<PassEntity | null> {
@@ -195,7 +196,7 @@ export class PostgresPassRepository implements IPassRepository {
        WHERE p.verification_token = $1 AND pass_office_visible($2, p.office_id)`,
       [token.trim().toUpperCase(), officeScope(actor)]
     );
-    return res.rows[0] || null;
+    return withPhotoLink(res.rows[0] || null);
   }
 
   async findDuplicate(
@@ -305,7 +306,7 @@ export class PostgresPassRepository implements IPassRepository {
         "NULLIF(BTRIM(police_zone), '') IS NOT NULL",
         "NULLIF(BTRIM(police_sector_number), '') IS NOT NULL",
         "NULLIF(BTRIM(police_sector_name), '') IS NOT NULL",
-        "BTRIM(photo_url) ~ '^(data:image/|https?://|/)'",
+        "BTRIM(photo_url) ~ '^(data:image/|https?://|/|neon:)'",
       );
     }
 
@@ -477,10 +478,11 @@ export class PostgresPassRepository implements IPassRepository {
 
   async create(passData: Record<string, unknown>, actor: SessionUser): Promise<PassEntity> {
     if (passData.pass_type === 'POLICE_FORCE') assertPoliceWritable();
-    return withTransaction(async (client) => {
+    if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
+    return withPhotoLink(await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       return this.createInTransaction(passData, actor, client);
-    });
+    }));
   }
 
   private async createInTransaction(
@@ -586,7 +588,9 @@ export class PostgresPassRepository implements IPassRepository {
   }
 
   async update(id: string, passData: Record<string, unknown>, actor: SessionUser): Promise<PassEntity> {
-    return withTransaction(async (client) => {
+    if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
+    let replacedPhoto: string | null = null;
+    const result = await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       const params: unknown[] = [id];
       const access = this.accessCondition(actor, params);
@@ -689,6 +693,7 @@ export class PostgresPassRepository implements IPassRepository {
         values
       );
       const updated = updateRes.rows[0];
+      if (isStoredPhoto(existing.photo_url) && existing.photo_url !== updated.photo_url) replacedPhoto = existing.photo_url;
 
       const statusChanged = cleanData.status && cleanData.status !== existing.status;
       const auditDetails = statusChanged
@@ -707,21 +712,34 @@ export class PostgresPassRepository implements IPassRepository {
           [id, existing.pass_number, 'PASS_OFFICE_ASSIGNED', actor.email, actor.role, 'Assigned office: ' + assignedOffice + '.']
         );
       }
-      return await this.findById(updated.id, actor, client) || updated;
+      return await this.findById(updated.id, actor, client) || withPhotoLink(updated);
     });
+    await this.removeUnusedPhotos([replacedPhoto]);
+    return result;
+  }
+
+  /** Deletes stored photo files that no pass refers to any more (identical photos share one file). */
+  private async removeUnusedPhotos(values: unknown[]): Promise<void> {
+    const stored = Array.from(new Set(values.filter(isStoredPhoto)));
+    if (!stored.length) return;
+    const { rows } = await query<{ photo_url: string }>('SELECT DISTINCT photo_url FROM passes WHERE photo_url = ANY($1)', [stored]);
+    const used = new Set(rows.map(row => row.photo_url));
+    await Promise.all(stored.filter(value => !used.has(value)).map(deleteStoredPhoto));
   }
 
   async delete(id: string, actor: SessionUser): Promise<string> {
-    return withTransaction(async (client) => {
+    let photo: string | null = null;
+    const passNumber = await withTransaction(async (client) => {
       await this.assertWritablePasses(client, [id]);
-      const res = await client.query<{ pass_number: string; office_id: string | null }>(
-        `DELETE FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')} RETURNING pass_number, office_id`,
+      const res = await client.query<{ pass_number: string; office_id: string | null; photo_url: string | null }>(
+        `DELETE FROM passes WHERE id = $1 AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')} RETURNING pass_number, office_id, photo_url`,
         [id, officeScope(actor)]
       );
       if (res.rows.length === 0) {
         throw new Error('Pass not found.');
       }
       const passNo = res.rows[0].pass_number;
+      photo = res.rows[0].photo_url;
 
       await client.query(
         `INSERT INTO audit_logs (pass_number, action, performed_by, user_role, details, office_id)
@@ -731,6 +749,8 @@ export class PostgresPassRepository implements IPassRepository {
 
       return passNo;
     });
+    await this.removeUnusedPhotos([photo]);
+    return passNumber;
   }
 
   async updateStatus(id: string, status: PassStatus, actor: SessionUser): Promise<PassEntity> {
@@ -764,7 +784,7 @@ export class PostgresPassRepository implements IPassRepository {
         [id, updated.pass_number, `STATUS_CHANGE_TO_${status}`, actor.email, `Status changed to ${status}.`]
       );
 
-      return updated;
+      return withPhotoLink(updated);
     });
   }
 
@@ -779,7 +799,7 @@ export class PostgresPassRepository implements IPassRepository {
       const pass = res.rows[0];
 
       if (pass.status === 'READY_TO_PRINT') {
-        return pass;
+        return withPhotoLink(pass);
       }
 
       if (!['DRAFT', 'APPROVED', 'PENDING_APPROVAL'].includes(pass.status)) {
@@ -803,7 +823,7 @@ export class PostgresPassRepository implements IPassRepository {
         [id, updated.pass_number, actor.email]
       );
 
-      return updated;
+      return withPhotoLink(updated);
     });
   }
 
@@ -906,7 +926,7 @@ export class PostgresPassRepository implements IPassRepository {
       }
 
       return {
-        updated: [...updateRes.rows, ...existingRes.rows.filter(pass => alreadyRecorded.has(pass.id))],
+        updated: await withPhotoLinks([...updateRes.rows, ...existingRes.rows.filter(pass => alreadyRecorded.has(pass.id))]),
         successCount: existingRes.rows.length,
       };
     });
@@ -914,12 +934,13 @@ export class PostgresPassRepository implements IPassRepository {
 
   async deletePolicePasses(ids: string[], actor: SessionUser): Promise<{ deleted: number }> {
     assertPoliceWritable();
-    return withTransaction(async client => {
+    const photos: (string | null)[] = [];
+    const result = await withTransaction(async client => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
-      const { rows } = await client.query<{ pass_number: string; full_name: string; office_id: string | null }>(
+      const { rows } = await client.query<{ pass_number: string; full_name: string; office_id: string | null; photo_url: string | null }>(
         `DELETE FROM passes
           WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')}
-          RETURNING pass_number, full_name, office_id`,
+          RETURNING pass_number, full_name, office_id, photo_url`,
         [ids, officeScope(actor)],
       );
       if (rows.length) {
@@ -927,11 +948,14 @@ export class PostgresPassRepository implements IPassRepository {
           `INSERT INTO audit_logs (pass_number, action, performed_by, user_role, details, office_id, project_id)
            SELECT r.pass_number, 'PASS_DELETED', $2, $3, 'Officer record permanently deleted (' || r.full_name || ').', r.office_id, $4
              FROM jsonb_to_recordset($1::jsonb) AS r(pass_number text, full_name text, office_id text)`,
-          [JSON.stringify(rows), actor.email, actor.role, currentProject()?.id ?? null],
+          [JSON.stringify(rows.map(({ photo_url: _photo, ...row }) => row)), actor.email, actor.role, currentProject()?.id ?? null],
         );
       }
+      photos.push(...rows.map(row => row.photo_url));
       return { deleted: rows.length };
     });
+    await this.removeUnusedPhotos(photos);
+    return result;
   }
 
   async bulkIssuePolicePasses(options: PassFilterOptions, actor: SessionUser, dryRun: boolean): Promise<{ count: number }> {
@@ -976,7 +1000,7 @@ export class PostgresPassRepository implements IPassRepository {
         params,
       );
       if (!pass) throw new Error('Police pass not found.');
-      if (pass.status === 'ISSUED' && pass.distribution_status === 'COLLECTED') return pass;
+      if (pass.status === 'ISSUED' && pass.distribution_status === 'COLLECTED') return withPhotoLink(pass);
       if (pass.status !== 'PRINTED' || pass.printed_count < 1) {
         throw new Error('Confirm a successful print before issuing the badge.');
       }
@@ -991,7 +1015,7 @@ export class PostgresPassRepository implements IPassRepository {
          VALUES ($1, $2, 'POLICE_PASS_ISSUED', $3, $4, 'Badge handed to cardholder.', $5)`,
         [id, issued.pass_number, actor.email, actor.role, issued.office_id],
       );
-      return issued;
+      return withPhotoLink(issued);
     });
   }
 
@@ -1317,7 +1341,9 @@ export class PostgresPassRepository implements IPassRepository {
     options: { aadhaarConflictAsNew?: boolean } = {}
   ): Promise<{ pass: PassEntity; isNew: boolean; conflictWith?: string }> {
     assertPoliceWritable();
-    return withTransaction(async (client) => {
+    if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
+    let replacedPhoto: string | null = null;
+    const result = await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       const pId = (passData.police_id_number as string)?.trim() || null;
       const aadhaar = (passData.govt_id_number as string)?.trim() || null;
@@ -1455,6 +1481,9 @@ export class PostgresPassRepository implements IPassRepository {
           [existingPass.id, existingPass.pass_number, actor.email, actor.role, actor.officeId || null]
         );
 
+        if (isStoredPhoto(existingPass.photo_url) && existingPass.photo_url !== updateRes.rows[0].photo_url) {
+          replacedPhoto = existingPass.photo_url;
+        }
         return { pass: updateRes.rows[0], isNew: false };
       }
 
@@ -1469,5 +1498,7 @@ export class PostgresPassRepository implements IPassRepository {
       const newPass = await this.createInTransaction(passData, actor, client);
       return { pass: newPass, isNew: true, ...(conflictWith ? { conflictWith } : {}) };
     });
+    await this.removeUnusedPhotos([replacedPhoto]);
+    return { ...result, pass: await withPhotoLink(result.pass) };
   }
 }

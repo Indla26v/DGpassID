@@ -93,6 +93,7 @@ export function isValidPhotoUrl(url?: string | null): boolean {
   }
   return (
     trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('neon:') ||
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('/') ||

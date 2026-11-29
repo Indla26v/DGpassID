@@ -2,6 +2,7 @@
  * Duty passports and scan-to-issue: officer lookups limited to the caller's zones and sectors.
  */
 import { query } from '@/infrastructure/db/pool';
+import { withPhotoLink } from '@/lib/photo-storage';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { isSeniorRank, type PassportOfficer, type SectorOfficer, type ZoneAccount } from '@/core/domain/duty-passport';
@@ -142,5 +143,5 @@ export async function findScannedOfficer(token: string, actor: SessionUser): Pro
       LIMIT 1`,
     params,
   );
-  return res.rows[0] ?? null;
+  return withPhotoLink(res.rows[0] ?? null);
 }
