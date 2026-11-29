@@ -2,7 +2,7 @@
  * The project a request works on, and its scheme.
  *
  * - Zone / sector officer and police print logins belong to one project (app_users.project_id).
- * - Admins work on the project chosen in the header picker (cookie dgp_project), else the newest ongoing one.
+ * - Admins work on the newest ongoing project.
  *
  * Route handlers are wrapped with withProject(...): it resolves the project once and runs the handler inside it,
  * so currentScheme() / currentProject() / requireProjectId() work anywhere below (repositories, PDFs, parsers).
@@ -14,18 +14,8 @@ import { EMPTY_SCHEME, setSchemeResolver, type SchemeData } from '@/core/domain/
 import { getAuthenticatedUser } from '@/lib/auth/session-helper';
 import { defaultProjectRow, findProjectRow, loadSchemeData } from './projects.repository';
 
-export const PROJECT_COOKIE_NAME = 'dgp_project';
-
 const storage = new AsyncLocalStorage<SchemeData>();
 setSchemeResolver(() => storage.getStore() ?? null);
-
-function cookieValue(req: Request, name: string): string | null {
-  for (const part of (req.headers.get('cookie') ?? '').split(';')) {
-    const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('=')).trim() || null;
-  }
-  return null;
-}
 
 /** The project this user works on for this request (null when no project exists yet). */
 export async function resolveProjectScheme(req: Request, user: SessionUser | null): Promise<SchemeData> {
@@ -35,9 +25,7 @@ export async function resolveProjectScheme(req: Request, user: SessionUser | nul
     row = user.projectId ? await findProjectRow(user.projectId) : null;
     return row ? loadSchemeData(row) : EMPTY_SCHEME;
   }
-  const chosen = Number(cookieValue(req, PROJECT_COOKIE_NAME));
-  if (Number.isInteger(chosen) && chosen > 0) row = await findProjectRow(chosen);
-  row ??= await defaultProjectRow();
+  row = await defaultProjectRow();
   return row ? loadSchemeData(row) : EMPTY_SCHEME;
 }
 

@@ -3,34 +3,23 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { EMPTY_SCHEME, isProjectReadOnly, setClientScheme, type ProjectInfo, type SchemeData } from '@/core/domain/scheme';
 
-export interface ProjectOption {
-  id: number;
-  name: string;
-  status: ProjectInfo['status'];
-}
-
 interface SchemeContextValue {
   scheme: SchemeData;
   project: ProjectInfo | null;
   readOnly: boolean;
-  /** Projects an admin can switch to (empty for zone / sector logins). */
-  projects: ProjectOption[];
-  canSwitch: boolean;
   /** Changes after every load, so screens can re-read point lists. */
   version: number;
   reload: () => Promise<void>;
-  switchProject: (id: number) => Promise<void>;
 }
 
 const SchemeContext = createContext<SchemeContextValue | null>(null);
 
 /**
  * Loads the current project and its scheme, and makes them the scheme that policeZones(), dutyPointsFor(),
- * schemeRequirement() etc. read in the browser. Children render once it has loaded; switching projects
- * remounts them so no screen keeps the previous project's data.
+ * schemeRequirement() etc. read in the browser. Children render once it has loaded.
  */
 export function SchemeProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<{ scheme: SchemeData; projects: ProjectOption[]; canSwitch: boolean } | null>(null);
+  const [state, setState] = useState<{ scheme: SchemeData } | null>(null);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
 
@@ -41,7 +30,7 @@ export function SchemeProvider({ children }: { children: React.ReactNode }) {
       if (!response.ok) throw new Error(data.error || 'Could not load the project.');
       const scheme: SchemeData = data.scheme ?? EMPTY_SCHEME;
       setClientScheme(scheme);
-      setState({ scheme, projects: data.projects ?? [], canSwitch: Boolean(data.canSwitch) });
+      setState({ scheme });
       setVersion(value => value + 1);
       setError('');
     } catch (err) {
@@ -51,27 +40,14 @@ export function SchemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => { void reload(); }, [reload]);
 
-  const switchProject = useCallback(async (id: number) => {
-    const response = await fetch('/api/projects/current', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Could not open that project.');
-    }
-    await reload();
-  }, [reload]);
 
   const value = useMemo<SchemeContextValue | null>(() => state && ({
     scheme: state.scheme,
     project: state.scheme.project,
     readOnly: isProjectReadOnly(state.scheme.project),
-    projects: state.projects,
-    canSwitch: state.canSwitch,
     version,
     reload,
-    switchProject,
-  }), [state, version, reload, switchProject]);
+  }), [state, version, reload]);
 
   if (!value) {
     return (

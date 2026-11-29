@@ -30,7 +30,6 @@ import { InstructionsManager } from '../deployment/InstructionsManager';
 import { ScanIssuePanel } from './ScanIssuePanel';
 import { InchargePanel } from '../deployment/InchargePanel';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
-import { ProjectsPanel } from '../projects/ProjectsPanel';
 import { useScheme } from '../projects/SchemeProvider';
 import {
   ShieldCheck,
@@ -52,7 +51,6 @@ import {
   UserCheck,
   Network,
   FolderOpen,
-  FolderKanban,
   UserPlus,
   Trash2,
   Lock,
@@ -70,10 +68,7 @@ interface PoliceStats {
 }
 
 /** Sections that show their own figures (Dashboard) or don't need the force counts (Deployment group). */
-/** The Projects section is hidden for now; set to true to show it in the menu again. */
-const SHOW_PROJECTS = false;
-
-const NO_COUNT_TILES: string[] = ['projects', 'dashboard', 'selection', 'points', 'incharges'];
+const NO_COUNT_TILES: string[] = ['dashboard', 'selection', 'points', 'incharges'];
 
 interface PoliceForcePortalProps {
   /**
@@ -89,13 +84,12 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
   const isOperator = user.role === 'POLICE_PRINT' || user.role === 'BANDOBAST_OFFICER';
   const isSp = user.role === 'ADMIN' && managesAccounts(user);
   const { project, readOnly } = useScheme();
-  type PoliceSection = 'projects' | 'dashboard' | 'selection' | 'import' | 'points' | 'instructions' | 'incharges' | 'print' | 'scan' | 'export' | 'messages' | 'directory';
+  type PoliceSection = 'dashboard' | 'selection' | 'import' | 'points' | 'instructions' | 'incharges' | 'print' | 'scan' | 'export' | 'messages' | 'directory';
   // The SP starts on Projects when there is no project (or no scheme) yet, otherwise on the Dashboard.
   const [activeTab, setActiveTab] = useState<PoliceSection>(embeddedTab ?? (
-    isSp ? (SHOW_PROJECTS && (!project || !project.schemeFile) ? 'projects' : 'dashboard') : 'directory'));
+    isSp ? 'dashboard' : 'directory'));
   // Inner menu: SP sees every section; print operators the force directory and Scan & Issue.
   const sections: SidebarEntry<PoliceSection>[] = [
-    ...(isSp && SHOW_PROJECTS ? [{ id: 'projects' as const, label: 'Projects', hint: 'Ongoing and completed events', Icon: FolderKanban }] : []),
     ...(isSp ? [{ id: 'dashboard' as const, label: 'Dashboard', hint: 'Strength by zone, rank, district', Icon: LayoutDashboard }] : []),
     // Directory and the ID card print queue under one dropdown for the SP; others only have the directory.
     ...(isSp ? [{
@@ -424,7 +418,6 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
         />
       )}
 
-      {isSp && SHOW_PROJECTS && activeTab === 'projects' && <ProjectsPanel />}
       {isSp && activeTab === 'dashboard' && <PoliceDashboard />}
 
       {isSp && activeTab === 'points' && <PointAssignmentPortal embedded />}
