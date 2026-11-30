@@ -96,6 +96,41 @@ export function matchPersonnelColumns(header: unknown[]): Map<keyof typeof colum
   }
   return indexes;
 }
+const DUTY_FIELDS = ['police_zone', 'police_zone_number', 'police_sector_number', 'police_sector_name', 'police_sub_sector', 'police_point'] as const;
+
+export interface PersonnelFileDuty {
+  /** True when the sheet has any zone / sector / sub-sector / point column. */
+  hasDutyColumns: boolean;
+  /** A posting named by the sheet or file name ("Zone-1." sheet, "... Sector-1 ..." file), when the sheet has none. */
+  suggestion: { police_zone: string; police_sector_number: string; police_sector_name: string } | null;
+}
+
+/**
+ * Whether a personnel file carries duty postings in its columns and, if not, the posting its sheet or file name
+ * gives (e.g. sheet "Zone-1." in "Renigunta - Zones 1 Sector-1- 173.xlsx"), to offer for every row.
+ */
+export function personnelFileDuty(buffer: ArrayBuffer, fileName: string): PersonnelFileDuty {
+  const workbook = XLSX.read(buffer, { type: 'array', sheetRows: 1 });
+  const sheetName = workbook.SheetNames[0] ?? '';
+  const sheet = workbook.Sheets[sheetName];
+  const header = sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })[0] ?? [] : [];
+  const indexes = matchPersonnelColumns(header);
+  const hasDutyColumns = DUTY_FIELDS.some(key => indexes.get(key)?.length);
+  if (hasDutyColumns) return { hasDutyColumns, suggestion: null };
+
+  const names = [sheetName, fileName.replace(/(\.(xlsx|xls|csv))+$/i, '')];
+  const zoneCode = names.map(name => name.match(/\bzones?\s*[-–:.]?\s*(\d+|[ivx]+)\b/i)?.[1]).find(Boolean);
+  const sector = names.map(name => name.match(/\bsector\s*[-–:.]?\s*(\d+|[ivx]+)(?:\s*\(([a-z])\))?/i)).find(Boolean);
+  if (!zoneCode) return { hasDutyColumns, suggestion: null };
+  const duty = parsePoliceDutyAssignment(zoneCode, sector ? `${sector[1]}${sector[2] ? `(${sector[2]})` : ''}` : '', '', '', '');
+  return {
+    hasDutyColumns,
+    suggestion: duty.police_zone
+      ? { police_zone: duty.police_zone, police_sector_number: duty.police_sector_number, police_sector_name: duty.police_sector_name }
+      : null,
+  };
+}
+
 export function parsePolicePersonnel(buffer: ArrayBuffer) {
   const workbook = XLSX.read(buffer, { type: 'array', raw: true, bookFiles: true });
   const sheetName = workbook.SheetNames[0];

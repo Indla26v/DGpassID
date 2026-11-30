@@ -3,7 +3,9 @@
 import { FORCE_LABELS, normalizeForce } from '@/core/domain/ranks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PillButton } from '../common/PillButton';
-import { parsePolicePersonnel, readPolicePersonnelPhoto, type PolicePersonnelRow } from '@/lib/police-personnel-import';
+import { parsePolicePersonnel, personnelFileDuty, readPolicePersonnelPhoto, type PersonnelFileDuty, type PolicePersonnelRow } from '@/lib/police-personnel-import';
+import { CustomSelect } from '../common/CustomSelect';
+import { policeZones } from '@/core/domain/police-zones';
 import { photoBlob, resolveReviewPhoto, personnelDetailsIssue, type PhotoOverride } from '@/lib/personnel-import-review';
 import { cleanAadhaarNumber, DUPLICATE_PERSONNEL_AADHAAR, repeatedAadhaarNumbers } from '@/lib/identity-validation';
 import { CollectionPagination } from '../common/CollectionFeedback';
@@ -159,8 +161,32 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filteredRows.length / PAGE_SIZE) - 1));
   const parsedPreview = filteredRows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
 
+  // A file without zone / sector columns: one posting for every row that has none of its own (pre-filled from the
+  // sheet or file name, e.g. sheet "Zone-1." and "... Sector-1 ..."; '' = no posting).
+  const [fileDuty, setFileDuty] = useState<PersonnelFileDuty | null>(null);
+  const [posting, setPosting] = useState({ zone: '', sector: '', sub: '' });
+  const postingZone = policeZones().find(zone => zone.name === posting.zone);
+  const postingSector = postingZone?.sectors.find(sector => sector.number === posting.sector);
+  /** The duty a row is imported with: its own columns, else the file's posting (if chosen). */
+  const rowDuty = (row: PolicePersonnelRow) => {
+    const { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name } = row.record;
+    if (row.dutyEdited || police_zone || police_sector_number || police_sector_name) {
+      return { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name };
+    }
+    if (!postingZone) return null;
+    return {
+      police_zone: postingZone.name,
+      police_sector_number: postingSector?.number ?? '',
+      police_sector_name: posting.sub || postingSector?.name || '',
+      police_point_code: '',
+      police_point_name: '',
+    };
+  };
+
   const resetFileReview = (file: File | null) => {
     fingerprintRef.current = null;
+    setFileDuty(null);
+    setPosting({ zone: '', sector: '', sub: '' });
     setSelectedFile(file);
     setUploadError(null);
     setUploadResult(null);
@@ -210,6 +236,18 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
         setRowFilter('remaining');
       }
       setRows(parsed);
+      const facts = personnelFileDuty(contents, file.name);
+      setFileDuty(facts);
+      const suggested = facts.suggestion;
+      if (suggested) {
+        const sector = policeZones().find(zone => zone.name === suggested.police_zone)
+          ?.sectors.find(item => item.number === suggested.police_sector_number);
+        setPosting({
+          zone: suggested.police_zone,
+          sector: suggested.police_sector_number,
+          sub: sector && sector.subSectors?.includes(suggested.police_sector_name) ? suggested.police_sector_name : '',
+        });
+      }
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Could not read the personnel file.');
     } finally {
@@ -259,7 +297,8 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
       await Promise.all(Array.from({ length: Math.min(4, items.length) }, async () => {
         while (next < items.length) {
           const index = next++;
-          const { row: { record, sourceRow, dutyEdited }, photo } = items[index];
+          const { row, photo } = items[index];
+          const { record, sourceRow } = row;
           let photoUrl = photo.kind === 'link' ? photo.url : undefined;
           // A photo that needs checking is left out; the officer is imported and the photo captured at the desk.
           const photoFile = photo.kind === 'review' ? null : photoBlob(photo);
@@ -270,11 +309,11 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
               photoUrl = undefined;
             }
           }
-          // Duty columns are optional: rows without them keep any existing allotment.
+          // Duty columns are optional: rows without them get the file's posting if one is chosen, else keep any
+          // existing allotment.
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
           const { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name, ...officer } = record;
-          const duty = dutyEdited || police_zone || police_sector_number || police_sector_name
-            ? { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name }
-            : {};
+          const duty = rowDuty(row) ?? {};
           out[index] = { sourceRow, json: JSON.stringify({ ...officer, ...duty, photo_url: photoUrl }) };
         }
       }));
@@ -474,6 +513,41 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
         )}
       </div>
 
+      {totalParsedRows > 0 && fileDuty && !fileDuty.hasDutyColumns && (
+        <section aria-labelledby="file-posting-heading" className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+          <div>
+            <h4 id="file-posting-heading" className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+              <AlertTriangle aria-hidden="true" className="size-4" /> No zone or sector columns in this file
+            </h4>
+            <p className="mt-0.5 text-xs text-amber-900">
+              {fileDuty.suggestion
+                ? 'The sheet or file name names a posting, filled in below. Every row is imported with it; change or clear it if that is wrong.'
+                : 'Choose a posting to import every row with it, or leave “No posting” to import the officers without one.'}
+            </p>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="min-w-0 text-xs font-semibold text-slate-700">
+              Zone
+              <CustomSelect className="mt-1" ariaLabel="Zone for every row" value={posting.zone}
+                onChange={zone => setPosting({ zone, sector: '', sub: '' })}
+                options={[{ value: '', label: 'No posting' }, ...policeZones().map(zone => ({ value: zone.name, label: `Zone ${zone.number} · ${zone.name}` }))]} />
+            </label>
+            <label className="min-w-0 text-xs font-semibold text-slate-700">
+              Sector
+              <CustomSelect className="mt-1" ariaLabel="Sector for every row" value={posting.sector} disabled={!postingZone}
+                onChange={sector => setPosting(current => ({ ...current, sector, sub: '' }))}
+                options={[{ value: '', label: 'Zone only' }, ...(postingZone?.sectors ?? []).map(sector => ({ value: sector.number, label: `${sector.number} · ${sector.name}` }))]} />
+            </label>
+            <label className="min-w-0 text-xs font-semibold text-slate-700">
+              Sub-sector
+              <CustomSelect className="mt-1" ariaLabel="Sub-sector for every row" value={posting.sub} disabled={!postingSector?.subSectors?.length}
+                onChange={sub => setPosting(current => ({ ...current, sub }))}
+                options={[{ value: '', label: postingSector?.subSectors?.length ? 'Whole sector' : 'No sub-sectors' }, ...(postingSector?.subSectors ?? []).map(sub => ({ value: sub, label: sub }))]} />
+            </label>
+          </div>
+        </section>
+      )}
+
       {totalParsedRows > 0 && (
         <section aria-labelledby="police-personnel-review" className="space-y-3">
           {resumeNotice && <p className="text-xs text-slate-600" role="status">{resumeNotice}</p>}
@@ -558,8 +632,13 @@ export const WaveImportCenter: React.FC<WaveImportCenterProps> = ({ onSuccess, o
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        <p className="font-medium">{record.police_zone || 'Unassigned'}</p>
-                        {record.police_sector_name && <p className="text-slate-500">{record.police_sector_number} · {record.police_sector_name}</p>}
+                        {(() => {
+                          const duty = rowDuty(row);
+                          return (<>
+                            <p className="font-medium">{duty?.police_zone || 'Unassigned'}</p>
+                            {duty?.police_sector_number && <p className="text-slate-500">{duty.police_sector_number}{duty.police_sector_name ? ` · ${duty.police_sector_name}` : ''}</p>}
+                          </>);
+                        })()}
                         {record.police_point_name && <p className="text-slate-500">Point: {record.police_point_name}</p>}
                         {row.dutyWarning && !isImported && <p className="mt-0.5 max-w-60 text-amber-800">{row.dutyWarning}</p>}
                         {message && !isImported && <p className="mt-0.5 max-w-60 text-rose-800">{message}</p>}
