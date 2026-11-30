@@ -92,7 +92,7 @@ const zoneByName = (value: string) => {
 
 const romanDutyNumbers = [
   'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
-  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV',
 ];
 const dutyNumber = (code: string) => /^\d+$/.test(code)
   ? Number(code)
