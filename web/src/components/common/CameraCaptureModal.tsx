@@ -5,7 +5,17 @@ import { useDialog } from './useDialog';
 import React, { useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { PillButton } from './PillButton';
-import { Camera, RotateCcw, CheckCircle, X, AlertCircle, Upload } from 'lucide-react';
+import { CustomSelect } from './CustomSelect';
+import { Camera, RotateCcw, CheckCircle, X, AlertCircle, Upload, Video } from 'lucide-react';
+
+/** The camera chosen last on this computer (a laptop camera, a USB webcam ...). */
+const CAMERA_KEY = 'photo-capture-camera';
+const savedCamera = () => {
+  try { return window.localStorage.getItem(CAMERA_KEY) || ''; } catch { return ''; }
+};
+const saveCamera = (deviceId: string) => {
+  try { window.localStorage.setItem(CAMERA_KEY, deviceId); } catch { /* private mode: not remembered */ }
+};
 
 interface CameraCaptureModalProps {
   isOpen: boolean;
@@ -26,6 +36,19 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
+  // Every camera on this computer (built-in, USB webcam ...) and the one in use.
+  const [cameras, setCameras] = useState<{ deviceId: string; label: string }[]>([]);
+  const [cameraId, setCameraId] = useState('');
+
+  const listCameras = async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter(device => device.kind === 'videoinput' && device.deviceId);
+      setCameras(inputs.map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Camera ${index + 1}` })));
+    } catch {
+      setCameras([]);
+    }
+  };
 
   // Initialize and stop camera stream
   useEffect(() => {
@@ -37,39 +60,46 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       return;
     }
 
-    startCamera();
+    startCamera(savedCamera());
+    // A webcam plugged in (or removed) while the window is open shows up in the list.
+    const onChange = () => { void listCameras(); };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onChange);
 
     return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onChange);
       stopCamera();
     };
   }, [isOpen]);
 
-  const startCamera = async () => {
+  const startCamera = async (deviceId = cameraId) => {
     try {
       setCameraError(null);
       setIsReady(false);
       setCapturedImage(null);
+      stopCamera();
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw Object.assign(new Error('This browser cannot use a camera here (open the app over https).'), { name: 'NotSupportedError' });
+      }
 
+      const size = { width: { ideal: 1280 }, height: { ideal: 960 } };
       let stream: MediaStream;
       try {
-        // Try user-facing webcam
+        // The chosen camera, or the front / built-in camera by default.
         stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'user',
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-          },
+          video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: 'user', ...size },
           audio: false,
         });
-      } catch {
-        // Fallback to any available video input device
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false,
-        });
+      } catch (error) {
+        if ((error as Error)?.name === 'NotAllowedError') throw error;
+        // The saved camera is unplugged, or no front camera: use any camera.
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
 
       streamRef.current = stream;
+      const activeId = stream.getVideoTracks()[0]?.getSettings().deviceId ?? '';
+      setCameraId(activeId);
+      // Camera names are only shown once the browser has camera permission.
+      void listCameras();
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
@@ -173,6 +203,12 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     startCamera();
   };
 
+  const chooseCamera = (deviceId: string) => {
+    saveCamera(deviceId);
+    setCameraId(deviceId);
+    void startCamera(deviceId);
+  };
+
   const handleConfirm = () => {
     if (capturedImage) {
       onPhotoCaptured(capturedImage);
@@ -220,6 +256,18 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
         {/* Viewport Area */}
         <div className="p-5 flex flex-col items-center space-y-4">
+          {!capturedImage && cameras.length > 1 && (
+            <div className="w-full max-w-[320px]">
+              <span className="mb-1 block text-xs font-semibold text-slate-700">Camera</span>
+              <CustomSelect
+                ariaLabel="Camera"
+                icon={<Video aria-hidden="true" className="size-4 text-slate-500" />}
+                value={cameraId}
+                onChange={chooseCamera}
+                options={cameras.map(camera => ({ value: camera.deviceId, label: camera.label }))}
+              />
+            </div>
+          )}
           {cameraError ? (
             <div className="w-full p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-col items-center text-center gap-2.5">
               <AlertCircle className="w-6 h-6 text-rose-600" />
@@ -236,9 +284,15 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                 >
                   Upload Photo File
                 </PillButton>
-                <PillButton variant="secondary" size="sm" onClick={startCamera}>
+                <PillButton variant="secondary" size="sm" onClick={() => void startCamera()}>
                   Retry Camera
                 </PillButton>
+                {cameras.length > 1 && (
+                  <PillButton variant="secondary" size="sm"
+                    onClick={() => chooseCamera(cameras.find(camera => camera.deviceId !== cameraId)?.deviceId ?? '')}>
+                    Try another camera
+                  </PillButton>
+                )}
               </div>
             </div>
           ) : capturedImage ? (
