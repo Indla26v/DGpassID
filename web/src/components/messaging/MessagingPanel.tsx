@@ -327,7 +327,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
               <PillButton type="button" variant="outline" size="sm" icon={<FileText aria-hidden="true" className="size-3.5" />}
                 disabled={settings.templateBody === DEFAULT_TEMPLATE_BODY}
                 onClick={() => setSettings({ ...settings, templateBody: DEFAULT_TEMPLATE_BODY })}>
-                Use duty passport message
+                Use standard drafting message
               </PillButton>
             </div>
           </div>

@@ -15,7 +15,7 @@ import { currentIncharges } from '@/modules/deployment/incharges.repository';
 import { listLocalOfficers } from '@/modules/deployment/local-officers.repository';
 import { listSectorSeniors, listZoneAccounts } from '@/modules/deployment/passports.repository';
 import {
-  briefingFor, DEFAULT_TEMPLATE_BODY, formatBriefingDate, formatBriefingTime, normalizeIndianMobile,
+  briefingFor, DEFAULT_TEMPLATE_BODY, PREVIOUS_DEFAULT_TEMPLATE_BODY, formatBriefingDate, formatBriefingTime, normalizeIndianMobile,
   type Briefing, type MessageValues, type PlaceholderKey,
 } from './template';
 
@@ -62,6 +62,8 @@ export async function getMessageSettings(): Promise<MessageSettings> {
   for (const field of fields) {
     if (stored.has(settingKey(field))) settings[field] = stored.get(settingKey(field))!;
   }
+  // A template never edited (still the earlier default) follows the current default.
+  if (settings.templateBody === PREVIOUS_DEFAULT_TEMPLATE_BODY) settings.templateBody = DEFAULT_TEMPLATE_BODY;
   return settings;
 }
 

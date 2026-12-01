@@ -68,8 +68,8 @@ interface PoliceStats {
 }
 
 /** Sections that show their own figures (Dashboard) or don't need the force counts (Deployment group). */
-/** Messages and Scan & Issue are hidden from the menu for now; set to true to show them again. */
-const SHOW_MESSAGES = false;
+/** Scan & Issue is hidden from the menu for now; set to true to show it again. */
+const SHOW_MESSAGES = true;
 const SHOW_SCAN = false;
 
 const NO_COUNT_TILES: string[] = ['dashboard', 'selection', 'points', 'incharges'];

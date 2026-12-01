@@ -44,10 +44,21 @@ const KEYS = new Set<string>(PLACEHOLDERS.map(item => item.key));
 const PATTERN = /\{([a-z_]+)\}/g;
 
 /**
- * Default: the officer's duty details as a text SMS laid out one detail per line, in groups
- * (no incharge, Local Officer, contact number or signature). Fully editable in Messages.
+ * Default: the SP's drafting order. Zone and sector come from the officer's posting; the officer to report before is
+ * the Sector Incharge (Incharges page); place, date and time are the briefing for the zone / sector (Briefings tab);
+ * the contact is the Local Officer. Fully editable in Messages.
  */
 export const DEFAULT_TEMPLATE_BODY = [
+  'Dear {name}',
+  'You are hereby drafted for {zone}, {sector} Bandobust Duty in connection with the DGs-IGs Conference 2026. '
+    + 'You are instructed to report before the {sector_incharge} at {briefing_venue} on {briefing_date} at {briefing_time} without fail. '
+    + 'For any queries, contact {local_officer}, Mob No.{local_officer_phone}.',
+  '',
+  'SP, Tirupati District',
+].join('\n');
+
+/** The earlier default (duty details one per line). A saved template still equal to it is shown as the new default. */
+export const PREVIOUS_DEFAULT_TEMPLATE_BODY = [
   'Event: {event}',
   'Dates: {event_dates}',
   '',
