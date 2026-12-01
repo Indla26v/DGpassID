@@ -182,10 +182,12 @@ function SingleCardPrintContent({
     activePass.institution_other?.trim() || activePass.department?.trim()
   );
   const hasValidMobile = /^[6-9][0-9]{9}$/.test(cleanMob);
-  const hasValidAadhaar =
-    activePass.govt_id_type === 'Aadhaar' ? /^[2-9][0-9]{11}$/.test(cleanAad) : Boolean(cleanAad);
-  const hasPhoto = isValidPhotoUrl(activePass.photo_url);
   const isPolicePass = activePass.pass_type === 'POLICE_FORCE' || Boolean(activePass.is_imported);
+  // Aadhaar is optional for police officers: a blank one does not stop printing (a typed one must still be valid).
+  const aadhaarOptional = activePass.pass_type === 'POLICE_FORCE' && !cleanAad;
+  const hasValidAadhaar = aadhaarOptional ||
+    (activePass.govt_id_type === 'Aadhaar' ? /^[2-9][0-9]{11}$/.test(cleanAad) : Boolean(cleanAad));
+  const hasPhoto = isValidPhotoUrl(activePass.photo_url);
   const dutyBlocker = activePass.pass_type === 'POLICE_FORCE' ? policePrintBlocker(activePass) : '';
   const hasDutyClearance = activePass.pass_type === 'POLICE_FORCE'
     ? Boolean(activePass.police_zone?.trim() && activePass.police_sector_number?.trim() && activePass.police_sector_name?.trim())
@@ -211,7 +213,7 @@ function SingleCardPrintContent({
       { label: 'Category', value: activePass.category || activePass.category_other || activePass.designation_or_trade || 'Missing', valid: hasRank },
     ]),
     { label: 'Mobile', value: cleanMob || 'Missing', valid: hasValidMobile, emphasis: 'font-mono' },
-    { label: 'Govt ID', value: governmentId ? `${activePass.govt_id_type || 'Aadhaar'} (${governmentId})` : 'Missing', valid: hasValidAadhaar, emphasis: 'font-mono' },
+    { label: 'Govt ID', value: governmentId ? `${activePass.govt_id_type || 'Aadhaar'} (${governmentId})` : aadhaarOptional ? 'Not given (optional)' : 'Missing', valid: hasValidAadhaar, emphasis: 'font-mono' },
     ...(isPolicePass ? [{ label: 'Duty clearance', value: hasDutyClearance ? 'Assigned' : 'Unassigned', valid: hasDutyClearance }] : []),
   ];
   const missingCampusZone = needsCampusPrintZone(activePass);
