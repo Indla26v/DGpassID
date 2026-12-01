@@ -1,23 +1,28 @@
 /** Checks and cleans department staff fields sent by the form, the import and the filters (server side). */
 import { parsePoliceDutyAssignment } from '@/core/domain/police-zones';
-import { normalizeDepartment, pointsMatching, postingForPoint, STAFF_STATUSES, type StaffStatus } from '@/core/domain/department-staff';
+import { normalizeDepartment, normalizeStaffDutyPoint, pointsMatching, postingForPoint, STAFF_STATUSES, type StaffStatus } from '@/core/domain/department-staff';
 import { cleanAadhaarNumber, cleanMobileNumber, validateGovernmentId, validateMobile } from '@/lib/identity-validation';
 import type { StaffFilters, StaffInput, StaffPosting } from './department-staff.repository';
 
 const text = (value: unknown, max: number) => String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
 const PHOTO = /^(https?:\/\/[^\s]+$|data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$)/i;
-export const POSTING_KEYS = ['police_zone', 'police_sector_number', 'police_sector_name', 'police_sub_sector', 'police_point_code'] as const;
+export const POSTING_KEYS = ['police_zone', 'police_sector_number', 'police_sector_name', 'police_sub_sector', 'police_point_code', 'custom_duty_point'] as const;
 
 const NO_POSTING: StaffPosting = {
   police_zone: null, police_sector_number: null, police_sector_name: null, police_point_code: null, police_point_name: null,
 };
 
 /**
- * A posting. Department staff are allotted straight to a duty point: a point code or name on its own gives the zone,
- * sector and sub-sector from the scheme. With a zone given, the zone / sector / sub-sector / point values are read as
- * for the police import. All null when nothing is given.
+ * A custom duty point stores its text alone. Scheme points use their code or name to find their zone and sector.
+ * With a zone given, the posting fields are read as for the police import. All fields are null for an empty posting.
  */
 export function parsePosting(record: Record<string, unknown>): { posting: StaffPosting; warning: string } {
+  if ('custom_duty_point' in record) {
+    const value = record.custom_duty_point;
+    if (value != null && typeof value !== 'string') throw new Error('Enter the duty point as text.');
+    const dutyPoint = normalizeStaffDutyPoint(value ?? '');
+    return { posting: { ...NO_POSTING, police_point_name: dutyPoint || null }, warning: '' };
+  }
   const pointText = text(record.police_point_code, 255);
   if (!text(record.police_zone, 255) && pointText) {
     const matches = pointsMatching(pointText);
@@ -79,6 +84,7 @@ export function parseStaffRecord(record: Record<string, unknown>, allowIncomplet
 
   const input: StaffInput = {
     full_name, department,
+    ...('district' in record ? { district: text(record.district, 120) || null } : {}),
     office: text(record.office, 255) || null,
     designation: text(record.designation, 120) || null,
     employee_id: text(record.employee_id, 64).toUpperCase() || null,

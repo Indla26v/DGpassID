@@ -17,7 +17,7 @@ async function handleGET(req: Request, { params }: Params) {
   return NextResponse.json(staff, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-/** PATCH the whole form: name, department, office, designation, employee ID, mobile, Aadhaar, photo and (optional) posting. */
+/** PATCH the staff form, including district, place of working and optional posting. */
 async function handlePATCH(req: Request, { params }: Params) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;

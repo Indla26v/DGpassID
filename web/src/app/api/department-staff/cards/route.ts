@@ -1,8 +1,15 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { withProject } from '@/modules/projects/project-context';
-import { listStaff, staffForCards } from '@/modules/department-staff/department-staff.repository';
+import { listStaff, staffCardAuthority, staffForCards } from '@/modules/department-staff/department-staff.repository';
 import { idList, parseFilters } from '@/modules/department-staff/staff-input';
+
+/** Read the same signatory used when printing, for the live staff card preview. */
+export async function GET(req: Request) {
+  const auth = await authorizeRequest(req, ['ADMIN'], true);
+  if (auth.errorResponse) return auth.errorResponse;
+  return NextResponse.json(await staffCardAuthority(), { headers: { 'Cache-Control': 'private, no-store' } });
+}
 
 /**
  * POST { ids } or { filters, limit } — full records with the SP's signature, for printing ID cards (at most 500).

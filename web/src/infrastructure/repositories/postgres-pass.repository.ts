@@ -5,7 +5,10 @@ import {
   DuplicatePassResult,
 } from '@/core/interfaces/pass-repository.interface';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
-import { PASS_VALID_TO, toConferenceDate } from '@/core/domain/pass-validity';
+import {
+  CAMPUS_PASS_VALID_TO, getPassValidFrom, getPassValidTo, hasReversedPassValidity, isPassValidityDate,
+  PASS_VALIDITY_FIELDS, PASS_VALIDITY_ORDER_ERROR, POLICE_PASS_VALID_TO_FALLBACK, toConferenceDate,
+} from '@/core/domain/pass-validity';
 import { currentProject, isProjectReadOnly } from '@/core/domain/scheme';
 import { requireProjectId } from '@/modules/projects/project-context';
 
@@ -39,6 +42,7 @@ const passListFields = `id, office_id, pass_number, pass_type, full_name, father
   police_custom_sector, security_component, custom_security_component, issuing_counter_id,
   distribution_status, collected_at, collected_by_officer, handover_officer_name,
   zone_a, gate_zone_a, zone_b, gate_zone_b, zone_c, gate_zone_c, valid_from, valid_to,
+  valid_from_override, valid_to_override,
   authority_name, authority_title, has_hologram, has_official_seal, verification_token, qr_payload,
   is_imported, status, printed_count, last_printed_at, last_printed_by, approved_by,
   approved_at, created_at, updated_at,
@@ -391,8 +395,9 @@ export class PostgresPassRepository implements IPassRepository {
   ): Promise<PassEntity[]> {
     const { whereClause, params } = this.buildFilterQuery(options, false, actor);
     const dataRes = await query<PassEntity>(
-      `SELECT id, pass_number, full_name, father_or_spouse_name, department, designation_or_trade,
+      `SELECT id, pass_number, pass_type, full_name, father_or_spouse_name, department, designation_or_trade,
               mobile_number, govt_id_type, govt_id_number, status, valid_from, valid_to,
+              valid_from_override, valid_to_override,
               office_id, institution, institution_other, category, zone_a, zone_b, zone_c,
               dept_hostel_quarter, created_at, printed_count, last_printed_at, last_printed_by
        FROM passes${whereClause} ORDER BY created_at DESC LIMIT 50000`,
@@ -660,7 +665,9 @@ export class PostgresPassRepository implements IPassRepository {
         : 'PENDING_ASSIGNMENT';
     }
     passData.valid_from = '';
-    passData.valid_to = (passData.pass_type === 'POLICE_FORCE' && currentProject()?.validTo) || PASS_VALID_TO;
+    passData.valid_to = passData.pass_type === 'POLICE_FORCE'
+      ? currentProject()?.validTo || POLICE_PASS_VALID_TO_FALLBACK
+      : CAMPUS_PASS_VALID_TO;
     const approved = status === 'READY_TO_PRINT' || status === 'APPROVED';
     passData.approved_by = approved ? actor.email : null;
     passData.approved_at = approved ? new Date() : null;
@@ -741,6 +748,15 @@ export class PostgresPassRepository implements IPassRepository {
       }
       const existing = existingRes.rows[0];
       if (existing.pass_type === 'POLICE_FORCE') assertPoliceWritable();
+      const validityFields = PASS_VALIDITY_FIELDS.filter(field => field in passData);
+      if (validityFields.length > 0) {
+        if (actor.role !== 'ADMIN' || existing.pass_type === 'POLICE_FORCE') {
+          throw new Error('Only administrators can edit validity dates on campus duty IDs.');
+        }
+        if (validityFields.some(field => passData[field] !== null && !isPassValidityDate(passData[field]))) {
+          throw new Error('Select valid dates for Valid from and Valid to.');
+        }
+      }
       if (actor.role === 'POLICE_PRINT' && (Object.keys(passData).length !== 1 || !('photo_url' in passData))) {
         throw new Error('Police print logins may only update the photograph.');
       }
@@ -802,6 +818,7 @@ export class PostgresPassRepository implements IPassRepository {
           cleanData[k] = v;
         }
       }
+      for (const field of validityFields) cleanData[field] = passData[field];
 
       // If status is being updated to READY_TO_PRINT or APPROVED, ensure approval metadata is updated
       if (['READY_TO_PRINT', 'APPROVED'].includes(String(cleanData.status)) && !['READY_TO_PRINT', 'APPROVED'].includes(existing.status)) {
@@ -812,6 +829,7 @@ export class PostgresPassRepository implements IPassRepository {
       if (assignedOffice !== undefined) cleanData.authority_signature_url = null;
 
       const merged = { ...existing, ...cleanData };
+      if (validityFields.length > 0 && hasReversedPassValidity(merged)) throw new Error(PASS_VALIDITY_ORDER_ERROR);
       if (existing.pass_type === 'POLICE_FORCE' &&
           ['ASSIGNED', 'PENDING_ASSIGNMENT', null, undefined].includes(existing.distribution_status)) {
         cleanData.distribution_status = merged.police_zone && merged.police_sector_number && merged.police_sector_name
@@ -841,7 +859,8 @@ export class PostgresPassRepository implements IPassRepository {
       await client.query(
         `INSERT INTO audit_logs (pass_id, pass_number, action, performed_by, user_role, details)
          VALUES ($1, $2, 'PASS_UPDATED', $3, $4, $5)`,
-        [id, existing.pass_number, actor.email, actor.role, auditDetails]
+        [id, existing.pass_number, actor.email, actor.role, validityFields.some(field => existing[field] !== updated[field])
+          ? `${auditDetails} Validity: ${getPassValidFrom(updated) || 'on print'} to ${getPassValidTo(updated)}.` : auditDetails]
       );
 
       if (assignedOffice !== undefined) {
@@ -1024,6 +1043,9 @@ export class PostgresPassRepository implements IPassRepository {
       if (unassigned) {
         throw new Error(`${unassigned.pass_number}: ${CAMPUS_PRINT_ZONE_REQUIRED}`);
       }
+      const printDate = toConferenceDate(printStartedAt);
+      const invalidValidity = pending.find(pass => (pass.valid_from_override || pass.valid_to_override) && hasReversedPassValidity(pass, printDate));
+      if (invalidValidity) throw new Error(`${invalidValidity.pass_number}: ${PASS_VALIDITY_ORDER_ERROR}`);
       for (const pass of pending) {
         if (pass.pass_type !== 'POLICE_FORCE') continue;
         const blocker = policePrintBlocker(pass);
@@ -1041,11 +1063,11 @@ export class PostgresPassRepository implements IPassRepository {
              last_printed_by = $2,
              valid_from = $4,
              valid_to = CASE WHEN pass_type = 'POLICE_FORCE'
-                             THEN COALESCE((SELECT pr.valid_to::text FROM projects pr WHERE pr.id = passes.project_id), $5)
+                             THEN COALESCE((SELECT pr.valid_to::text FROM projects pr WHERE pr.id = passes.project_id), $6)
                              ELSE $5 END,
              updated_at = NOW()
          WHERE id = ANY($1) RETURNING *`,
-        [pending.map(pass => pass.id), actor.email, printStartedAt, toConferenceDate(printStartedAt), PASS_VALID_TO]
+        [pending.map(pass => pass.id), actor.email, printStartedAt, printDate, CAMPUS_PASS_VALID_TO, POLICE_PASS_VALID_TO_FALLBACK]
       );
 
       const action = reason ? 'REPRINT_REQUESTED' : 'PASS_PRINT_REQUESTED';

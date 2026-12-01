@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { HeaderLogo } from '../common/HeaderLogo';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
-import { getPassValidFrom, PASS_VALID_TO } from '@/core/domain/pass-validity';
+import { getPassValidFrom, getPassValidTo } from '@/core/domain/pass-validity';
 import { isValidPhotoUrl, formatPhotoUrl } from '@/lib/identity-validation';
 import { getDefaultGate } from '@/core/domain/zones';
 
@@ -156,13 +156,13 @@ export const PrintableDutyCard: React.FC<PrintableDutyCardProps> = ({
           <div className="flex items-center gap-1.5">
             <span className="font-bold text-slate-600">Valid From:</span>
             <span className="font-mono font-extrabold text-[#0B2545] text-[7.8px]">
-              {formatDate(printDate || getPassValidFrom(pass) || 'On print')}
+              {formatDate(getPassValidFrom(pass, printDate) || 'On print')}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="font-bold text-slate-600">Valid To:</span>
             <span className="font-mono font-extrabold text-[#8B1A1A] text-[7.8px]">
-              {formatDate(PASS_VALID_TO)}
+              {formatDate(getPassValidTo(pass))}
             </span>
           </div>
         </div>

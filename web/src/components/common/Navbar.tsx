@@ -30,7 +30,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard, visible: user.role === 'ADMIN' && !isSubdiv },
     { id: 'police', label: 'Police Force', Icon: ShieldCheck, visible: user.role === 'POLICE_PRINT' || (user.role === 'ADMIN' && !isSubdiv) },
     // Staff of other departments: their own tab, kept apart from the police force (SP only).
-    { id: 'departments', label: 'Departments', Icon: Landmark, visible: user.role === 'ADMIN' && !isSubdiv },
+    { id: 'departments', label: 'Other Departments', Icon: Landmark, visible: user.role === 'ADMIN' && !isSubdiv },
     { id: 'deployment', label: 'Police Force', Icon: ShieldCheck, visible: user.role === 'BANDOBAST_OFFICER' },
     { id: 'admin', label: 'Campus & Agencies', Icon: Building2, visible: user.role === 'ADMIN' },
     // Print queues now live inside Police Force and Campus & Agencies; the print team keeps its own page.

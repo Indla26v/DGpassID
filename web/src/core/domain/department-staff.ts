@@ -12,6 +12,8 @@ export const DEPARTMENTS = [
 ] as const;
 
 export const STAFF_STATUSES = ['READY_TO_PRINT', 'PRINTED', 'ISSUED', 'REVOKED'] as const;
+export const STAFF_DUTY_POINT_MAX_LENGTH = 120;
+export const normalizeStaffDutyPoint = (value: string) => value.trim().replace(/\s+/g, ' ').slice(0, STAFF_DUTY_POINT_MAX_LENGTH);
 export type StaffStatus = (typeof STAFF_STATUSES)[number];
 export const STAFF_STATUS_LABELS: Record<StaffStatus, string> = {
   READY_TO_PRINT: 'Ready to print', PRINTED: 'Printed', ISSUED: 'Handed over', REVOKED: 'Revoked',
@@ -22,6 +24,7 @@ export interface DepartmentStaff {
   pass_number: string;
   full_name: string;
   department: string;
+  district: string | null;
   office: string | null;
   designation: string | null;
   employee_id: string | null;
@@ -45,6 +48,8 @@ export interface DepartmentStaff {
   authority_name?: string | null;
   authority_title?: string | null;
 }
+
+export type DepartmentStaffAuthority = Pick<DepartmentStaff, 'authority_signature_url' | 'authority_name' | 'authority_title'>;
 
 const key = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 const ALIASES: Record<string, string> = {
@@ -82,8 +87,6 @@ export function departmentInName(...names: string[]): string {
 /** "Revenue · Tahsildar office". */
 export const staffDepartmentLine = (row: Pick<DepartmentStaff, 'department' | 'office'>) =>
   [row.department, row.office].map(item => (item ?? '').trim()).filter(Boolean).join(' · ');
-
-export const isPosted = (row: Pick<DepartmentStaff, 'police_zone'>) => Boolean(row.police_zone?.trim());
 
 /** The record shaped for the police Duty ID card component (department and designation in place of rank and number). */
 export function staffCardPass(row: Partial<DepartmentStaff>): PassEntity {

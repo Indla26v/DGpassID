@@ -1,17 +1,16 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Building2, Camera, Save, Upload, User, X } from 'lucide-react';
 import { useDialog } from '../common/useDialog';
 import { PillButton } from '../common/PillButton';
 import { CameraCaptureModal } from '../common/CameraCaptureModal';
 import { PrintablePoliceDutyCard } from '../badges/PrintablePoliceDutyCard';
-import { staffCardPass, staffDepartmentLine, type DepartmentStaff } from '@/core/domain/department-staff';
+import { STAFF_DUTY_POINT_MAX_LENGTH, staffCardPass, staffDepartmentLine, type DepartmentStaff, type DepartmentStaffAuthority } from '@/core/domain/department-staff';
 import { useDepartments } from './useDepartments';
 import { formatPhotoUrl } from '@/lib/identity-validation';
 import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
-import { DutyPointPicker, pointPosting } from './PostingPicker';
 
 const input = 'w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 transition hover:bg-slate-100/60 focus:border-[#0B2545] focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0B2545]';
 const label = 'block text-[11px] font-bold text-slate-700';
@@ -20,40 +19,50 @@ const label = 'block text-[11px] font-bold text-slate-700';
 export function DepartmentStaffForm({ staff, onClose, onSaved }: {
   staff: DepartmentStaff | null;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, updated?: DepartmentStaff) => void;
 }) {
   const isNew = !staff;
   const departmentList = useDepartments().all;
   const dialogRef = useDialog(true, onClose);
   const [fullName, setFullName] = useState(staff?.full_name ?? '');
   const [department, setDepartment] = useState(staff?.department ?? '');
+  const [district, setDistrict] = useState(staff?.district ?? '');
   const [office, setOffice] = useState(staff?.office ?? '');
   const [designation, setDesignation] = useState(staff?.designation ?? '');
   const [employeeId, setEmployeeId] = useState(staff?.employee_id ?? '');
   const [mobile, setMobile] = useState(staff?.mobile_number ?? '');
   const [aadhaar, setAadhaar] = useState(staff?.govt_id_number ?? '');
   const [photo, setPhoto] = useState<string | null>(staff?.photo_url ?? null);
-  // Allotted straight to a duty point; its zone and sector come from the scheme.
-  const [pointCode, setPointCode] = useState(staff?.police_point_code ?? '');
-  // An older posting to a zone / sector without a point is kept unless a point is chosen.
-  const keepsOldPosting = Boolean(staff?.police_zone && !staff.police_point_code && !pointCode);
+  const originalDutyPoint = staff?.police_point_name?.trim().replace(/\s+/g, ' ') ?? '';
+  const [dutyPoint, setDutyPoint] = useState(originalDutyPoint);
   const [camera, setCamera] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [authority, setAuthority] = useState<DepartmentStaffAuthority>({});
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // The card as it would print now: the point's zone and sector from the scheme.
-  const preview = useMemo(() => {
-    const posting = keepsOldPosting ? {} : pointPosting(pointCode);
-    return staffCardPass({
-      ...(staff ?? {}),
-      full_name: fullName.trim().toUpperCase() || 'FULL NAME',
-      mobile_number: mobile.replace(/\D/g, ''),
-      govt_id_number: aadhaar.replace(/\D/g, ''),
-      photo_url: photo,
-      ...posting,
-    });
-  }, [staff, fullName, mobile, aadhaar, photo, pointCode, keepsOldPosting]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/department-staff/cards', { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const config: DepartmentStaffAuthority = await response.json();
+        if (!controller.signal.aborted) setAuthority(config);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  const pointText = dutyPoint.trim().replace(/\s+/g, ' ');
+  const preview = useMemo(() => staffCardPass({
+    ...staff,
+    ...authority,
+    full_name: fullName.trim().toUpperCase() || 'FULL NAME',
+    mobile_number: mobile.replace(/\D/g, ''),
+    govt_id_number: aadhaar.replace(/\D/g, ''),
+    photo_url: photo,
+    police_point_name: pointText,
+  }), [staff, authority, fullName, mobile, aadhaar, photo, pointText]);
 
   const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -74,9 +83,9 @@ export function DepartmentStaffForm({ staff, onClose, onSaved }: {
     setSaving(true);
     setError('');
     const payload = {
-      full_name: fullName, department, office, designation, employee_id: employeeId, mobile_number: mobile,
+      full_name: fullName, department, district, office, designation, employee_id: employeeId, mobile_number: mobile,
       govt_id_number: aadhaar, photo_url: photo,
-      ...(keepsOldPosting ? {} : { police_zone: '', police_point_code: pointCode }),
+      ...(pointText === originalDutyPoint ? {} : { custom_duty_point: pointText }),
     };
     try {
       const response = await fetch(isNew ? '/api/department-staff' : `/api/department-staff/${staff!.id}`, {
@@ -89,7 +98,10 @@ export function DepartmentStaffForm({ staff, onClose, onSaved }: {
       if (isNew && result?.errors?.length) throw new Error(String(result.errors[0]).replace(/^Row 1:\s*/, ''));
       if (isNew && result?.warnings?.length) throw new Error(String(result.warnings[0]).replace(/^Row 1:\s*/, ''));
       const name = fullName.trim().toUpperCase();
-      onSaved(isNew ? (result?.updated ? `${name} matched a staff member already listed, so that record was updated.` : `${name} was added.`) : `${name} was saved.`);
+      const message = isNew
+        ? (result?.updated ? `${name} matched a staff member already listed, so that record was updated.` : `${name} was added.`)
+        : `${name} was saved.`;
+      onSaved(message, isNew ? undefined : result);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
@@ -152,7 +164,7 @@ export function DepartmentStaffForm({ staff, onClose, onSaved }: {
                   <datalist id="staff-departments">{departmentList.map(item => <option key={item} value={item} />)}</datalist>
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="staff-office" className={label}>Office / unit</label>
+                  <label htmlFor="staff-office" className={label}>Place of working</label>
                   <input id="staff-office" value={office} onChange={e => setOffice(e.target.value)} placeholder="Optional" className={input} />
                 </div>
                 <div className="space-y-1">
@@ -171,11 +183,15 @@ export function DepartmentStaffForm({ staff, onClose, onSaved }: {
                   <label htmlFor="staff-aadhaar" className={label}>Aadhaar number</label>
                   <input id="staff-aadhaar" inputMode="numeric" value={aadhaar} onChange={e => setAadhaar(e.target.value.replace(/[^\d ]/g, ''))} placeholder="Optional, 12 digits" className={`${input} font-mono`} />
                 </div>
+                <div className="col-span-2 space-y-1">
+                  <label htmlFor="staff-district" className={label}>District</label>
+                  <input id="staff-district" value={district} onChange={e => setDistrict(e.target.value)} maxLength={120} placeholder="Optional" className={input} />
+                </div>
               </div>
               <div className="space-y-2 rounded-2xl border border-slate-200 p-3">
-                <p className="text-[11px] font-black uppercase tracking-wider text-[#0B2545]">Duty point (optional)</p>
-                <DutyPointPicker value={pointCode} onChange={setPointCode} />
-                {keepsOldPosting && <p className="text-[11px] text-slate-500">Now posted to {[staff?.police_zone, staff?.police_sector_number].filter(Boolean).join(' · ')} without a point. Choose a point to allot one.</p>}
+                <label htmlFor="staff-duty-point" className="block text-[11px] font-black uppercase tracking-wider text-[#0B2545]">Duty point (optional)</label>
+                <input id="staff-duty-point" value={dutyPoint} onChange={e => setDutyPoint(e.target.value)}
+                  maxLength={STAFF_DUTY_POINT_MAX_LENGTH} placeholder="e.g. Main reception desk" className={input} />
               </div>
             </div>
             <section aria-label="ID card preview" className="rounded-2xl border border-slate-200 bg-slate-50 p-4 lg:col-span-6">

@@ -2,8 +2,8 @@
 
 import React, { useMemo } from 'react';
 import { CustomSelect } from '../common/CustomSelect';
-import { allDutyPoints, findDutyPoint } from '@/core/domain/police-zones';
-import { pointLabel, postingForPoint } from '@/core/domain/department-staff';
+import { allDutyPoints } from '@/core/domain/police-zones';
+import { pointLabel } from '@/core/domain/department-staff';
 
 /**
  * Department staff are allotted straight to a duty point (no zone or sector to choose): the point's zone and sector
@@ -28,12 +28,4 @@ export function useDutyPointOptions() {
   return useMemo(() => allDutyPoints()
     .map(point => ({ value: point.code, label: pointLabel(point) }))
     .sort((a, b) => a.label.localeCompare(b.label)), []);
-}
-
-/** The posting fields for a duty point code (all blank for none), as the department staff API and card take them. */
-export function pointPosting(code: string) {
-  const point = findDutyPoint(code);
-  return point ? postingForPoint(point) : {
-    police_zone: null, police_sector_number: null, police_sector_name: null, police_point_code: null, police_point_name: null,
-  };
 }

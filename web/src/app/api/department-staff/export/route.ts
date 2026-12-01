@@ -2,41 +2,77 @@ import * as XLSX from 'xlsx-js-style';
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { withProject } from '@/modules/projects/project-context';
-import { resolveDutyPosting } from '@/core/domain/police-zones';
-import { STAFF_STATUS_LABELS } from '@/core/domain/department-staff';
 import { staffForExport } from '@/modules/department-staff/department-staff.repository';
 import { parseFilters } from '@/modules/department-staff/staff-input';
 import { services } from '@/core/services/service-container';
 
-const COLUMNS = ['S. No.', 'Name', 'Department', 'Office / unit', 'Designation', 'Mobile No.', 'Employee ID', 'Duty point', 'Zone',
-  'Sector', 'Sub-sector', 'Pass number', 'ID card'];
+const COLUMNS = ['S. No.', 'Employee ID', 'Name', 'Place of working', 'District', 'Designation', 'Mobile No.', 'Duty point'];
 const thin = { style: 'thin', color: { rgb: '94A3B8' } };
 const box = { top: thin, bottom: thin, left: thin, right: thin };
 
-/** SP only: the department staff matching the filters as an Excel sheet, by zone / sector, then department. */
+/** SP only: export the matching staff in sections headed by department. */
 async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
   const filters = parseFilters(new URL(req.url).searchParams);
   try {
     const rows = await staffForExport(filters);
-    const aoa: string[][] = [[...COLUMNS]];
+    const aoa: string[][] = [];
+    const departmentRows = new Set<number>();
+    const columnRows = new Set<number>();
+    const merges: XLSX.Range[] = [];
+    const addSection = (name?: string) => {
+      if (name) {
+        const r = aoa.length;
+        departmentRows.add(r);
+        merges.push({ s: { r, c: 0 }, e: { r, c: COLUMNS.length - 1 } });
+        aoa.push(COLUMNS.map((_, index) => index === 0 ? name : ''));
+      }
+      columnRows.add(aoa.length);
+      aoa.push([...COLUMNS]);
+    };
+
+    if (rows.length === 0) addSection(filters.department);
+    let department: string | undefined;
     rows.forEach((row, index) => {
-      const posting = resolveDutyPosting(row.police_zone, row.police_sector_number, row.police_sector_name);
+      if (row.department !== department) {
+        department = row.department;
+        addSection(department);
+      }
       aoa.push([
-        String(index + 1), row.full_name, row.department, row.office ?? '', row.designation ?? '', row.mobile_number, row.employee_id ?? '',
-        row.police_point_name ?? '', posting.zone ? `Zone ${posting.zone.number}: ${posting.zone.name}` : row.police_zone || 'Not posted',
-        posting.sector ? `${posting.sector.number}: ${posting.sector.name}` : row.police_sector_number ?? '',
-        posting.subSector ?? '', row.pass_number, STAFF_STATUS_LABELS[row.status] ?? row.status,
+        String(index + 1), row.employee_id ?? '', row.full_name, row.office ?? '', row.district ?? '', row.designation ?? '',
+        row.mobile_number, row.police_point_name ?? '',
       ]);
     });
     const sheet = XLSX.utils.aoa_to_sheet(aoa);
-    sheet['!cols'] = [7, 28, 18, 22, 20, 13, 13, 28, 24, 26, 18, 17, 13].map(wch => ({ wch }));
+    sheet['!cols'] = [7, 15, 28, 26, 20, 20, 14, 28].map(wch => ({ wch }));
+    sheet['!merges'] = merges;
+    sheet['!rows'] = aoa.map((_, r) => departmentRows.has(r) ? { hpt: 22 } : {});
     aoa.forEach((line, r) => line.forEach((_, c) => {
       const cell = sheet[XLSX.utils.encode_cell({ r, c })];
-      if (cell) cell.s = r === 0
-        ? { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'D9E1F2' } }, border: box, alignment: { horizontal: 'center', wrapText: true } }
-        : { border: box, alignment: { vertical: 'center', wrapText: c === 1 || c === 3 } };
+      if (!cell) return;
+      if (departmentRows.has(r)) {
+        cell.s = {
+          font: { bold: true, sz: 13, color: { rgb: 'FFFFFF' } },
+          fill: { patternType: 'solid', fgColor: { rgb: '0B2545' } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+        };
+      } else if (columnRows.has(r)) {
+        cell.s = {
+          font: { bold: true },
+          fill: { patternType: 'solid', fgColor: { rgb: 'D9E1F2' } },
+          border: box,
+          alignment: { horizontal: 'center', wrapText: true },
+        };
+      } else {
+        cell.s = {
+          font: { color: { rgb: '0F172A' } },
+          fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+          border: box,
+          alignment: { vertical: 'center', wrapText: c === 2 || c === 3 || c === 7 },
+          ...(c === 1 || c === 6 ? { numFmt: '@' } : {}),
+        };
+      }
     }));
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Department staff');

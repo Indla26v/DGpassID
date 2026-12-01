@@ -7,7 +7,7 @@ import type { PoolClient } from 'pg';
 import { query, withTransaction } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import { isProjectReadOnly, currentProject } from '@/core/domain/scheme';
-import type { DepartmentStaff, StaffStatus } from '@/core/domain/department-staff';
+import type { DepartmentStaff, DepartmentStaffAuthority, StaffStatus } from '@/core/domain/department-staff';
 import { deleteStoredPhoto, isStoredPhoto, toStoredPhoto, withPhotoLink, withPhotoLinks } from '@/lib/photo-storage';
 import { projectSql, requireProjectId } from '@/modules/projects/project-context';
 
@@ -27,6 +27,7 @@ export interface StaffFilters {
 export interface StaffInput {
   full_name: string;
   department: string;
+  district?: string | null;
   office?: string | null;
   designation?: string | null;
   employee_id?: string | null;
@@ -46,6 +47,7 @@ export interface StaffPosting {
 }
 
 const LOCK = 6102031;
+const POSTING_VALUE_SQL = "COALESCE(NULLIF(BTRIM(police_point_name), ''), NULLIF(BTRIM(police_zone), ''))";
 
 function assertWritable() {
   if (isProjectReadOnly()) throw new Error(`"${currentProject()?.name}" is completed and read-only. Reopen it in Projects to make changes.`);
@@ -59,20 +61,26 @@ function where(filters: StaffFilters, params: unknown[]): string {
   if (filters.zone) add('police_zone = ?', filters.zone);
   if (filters.sector) add('police_sector_number = ?', filters.sector);
   if (filters.point) add('police_point_code = ?', filters.point);
-  if (filters.posting === 'POSTED') clauses.push("NULLIF(BTRIM(police_zone), '') IS NOT NULL");
-  if (filters.posting === 'NOT_POSTED') clauses.push("NULLIF(BTRIM(police_zone), '') IS NULL");
+  if (filters.posting === 'POSTED') clauses.push(`${POSTING_VALUE_SQL} IS NOT NULL`);
+  if (filters.posting === 'NOT_POSTED') clauses.push(`${POSTING_VALUE_SQL} IS NULL`);
   if (filters.status) add('status = ?', filters.status);
   if (filters.search?.trim()) {
     add(`(full_name ILIKE ? OR pass_number ILIKE ? OR mobile_number ILIKE ? OR designation ILIKE ? OR office ILIKE ?
-      OR department ILIKE ? OR employee_id ILIKE ? OR police_sector_name ILIKE ?)`, `%${filters.search.trim().replace(/[\\%_]/g, c => `\\${c}`)}%`);
+      OR department ILIKE ? OR district ILIKE ? OR employee_id ILIKE ? OR police_sector_name ILIKE ?
+      OR police_point_name ILIKE ? OR police_point_code ILIKE ?)`,
+    `%${filters.search.trim().replace(/[\\%_]/g, c => `\\${c}`)}%`);
   }
   return clauses.join(' AND ');
 }
 
-/** The SP's signature, name and title for the ID cards (conference settings). */
-async function authority(): Promise<Pick<DepartmentStaff, 'authority_signature_url' | 'authority_name' | 'authority_title'>> {
+/** Prefer the saved conference signature, with the district office signature as a fallback. */
+export async function staffCardAuthority(): Promise<DepartmentStaffAuthority> {
   const res = await query<{ signature_url: string | null; authority_name: string | null; authority_title: string | null }>(
-    'SELECT * FROM pass_authority_config(NULL)').catch(() => ({ rows: [] }));
+    `SELECT config.*
+       FROM (VALUES (NULL::text, 1), ('district'::text, 2)) AS source(office_id, priority)
+       CROSS JOIN LATERAL pass_authority_config(source.office_id) AS config
+       ORDER BY (config.signature_url IS NOT NULL) DESC, source.priority
+       LIMIT 1`).catch(() => ({ rows: [] }));
   const row = res.rows[0];
   return { authority_signature_url: row?.signature_url ?? null, authority_name: row?.authority_name ?? null, authority_title: row?.authority_title ?? null };
 }
@@ -94,14 +102,14 @@ export async function listStaff(filters: StaffFilters, limit = 50, offset = 0): 
 /** Records with the issuing authority, ready for ID cards (at most 500). */
 export async function staffForCards(ids: string[]): Promise<DepartmentStaff[]> {
   const { rows } = await listStaff({ ids }, 500);
-  const sign = await authority();
+  const sign = await staffCardAuthority();
   return rows.map(row => ({ ...row, ...sign }));
 }
 
 export async function staffSummary(): Promise<{ total: number; posted: number; printed: number; byDepartment: { department: string; count: number }[] }> {
   const res = await query<{ department: string; n: string; posted: string; printed: string }>(
     `SELECT department, COUNT(*)::text AS n,
-            COUNT(*) FILTER (WHERE NULLIF(BTRIM(police_zone), '') IS NOT NULL)::text AS posted,
+            COUNT(*) FILTER (WHERE ${POSTING_VALUE_SQL} IS NOT NULL)::text AS posted,
             COUNT(*) FILTER (WHERE status IN ('PRINTED', 'ISSUED') OR printed_count > 0)::text AS printed
        FROM department_staff WHERE ${projectSql()} GROUP BY department ORDER BY COUNT(*) DESC, department`,
   );
@@ -115,7 +123,7 @@ export async function staffSummary(): Promise<{ total: number; posted: number; p
 export async function getStaff(id: string): Promise<DepartmentStaff | null> {
   const res = await query<DepartmentStaff>(`SELECT * FROM department_staff WHERE id = $1 AND ${projectSql()}`, [id]);
   if (!res.rows[0]) return null;
-  return { ...(await withPhotoLink(res.rows[0])), ...(await authority()) };
+  return { ...(await withPhotoLink(res.rows[0])), ...(await staffCardAuthority()) };
 }
 
 const qrPayload = (row: Pick<DepartmentStaff, 'pass_number' | 'verification_token' | 'full_name' | 'designation' | 'department'>) =>
@@ -184,11 +192,12 @@ export async function saveStaff(items: StaffInput[], actor: SessionUser): Promis
               police_sector_name = CASE WHEN $10 THEN $13 ELSE police_sector_name END,
               police_point_code = CASE WHEN $10 THEN $14 ELSE police_point_code END,
               police_point_name = CASE WHEN $10 THEN $15 ELSE police_point_name END,
+              district = COALESCE($16, district),
               updated_at = NOW()
             WHERE id = $1 RETURNING *`,
           [existing.id, name, item.department, item.office || null, item.designation || null, item.employee_id || null, mobile, aadhaar,
             item.photo_url || null, Boolean(posting), posting?.police_zone ?? null, posting?.police_sector_number ?? null,
-            posting?.police_sector_name ?? null, posting?.police_point_code ?? null, posting?.police_point_name ?? null],
+            posting?.police_sector_name ?? null, posting?.police_point_code ?? null, posting?.police_point_name ?? null, item.district ?? null],
         );
         const row = res.rows[0];
         await client.query('UPDATE department_staff SET qr_payload = $2 WHERE id = $1', [row.id, qrPayload(row)]);
@@ -203,11 +212,11 @@ export async function saveStaff(items: StaffInput[], actor: SessionUser): Promis
         const res = await client.query<{ id: string }>(
           `INSERT INTO department_staff (project_id, pass_number, full_name, department, office, designation, employee_id, mobile_number,
               govt_id_number, photo_url, police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name,
-              verification_token, qr_payload, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+              verification_token, qr_payload, created_by, district)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
           [projectId, passNumber, name, item.department, item.office || null, item.designation || null, item.employee_id || null, mobile, aadhaar,
             item.photo_url || null, posting?.police_zone ?? null, posting?.police_sector_number ?? null, posting?.police_sector_name ?? null,
-            posting?.police_point_code ?? null, posting?.police_point_name ?? null, token, qrPayload(row), actor.email],
+            posting?.police_point_code ?? null, posting?.police_point_name ?? null, token, qrPayload(row), actor.email, item.district ?? null],
         );
         created.push(row);
         results.push({ isNew: true, id: res.rows[0].id });
@@ -238,19 +247,19 @@ export async function updateStaff(id: string, fields: Partial<StaffInput>, actor
     const res = await client.query<DepartmentStaff>(
       `UPDATE department_staff SET full_name = $2, department = $3, office = $4, designation = $5, employee_id = $6,
           mobile_number = $7, govt_id_number = $8, photo_url = $9, police_zone = $10, police_sector_number = $11,
-          police_sector_name = $12, police_point_code = $13, police_point_name = $14, qr_payload = $15, updated_at = NOW()
+          police_sector_name = $12, police_point_code = $13, police_point_name = $14, qr_payload = $15, district = $16, updated_at = NOW()
         WHERE id = $1 RETURNING *`,
       [id, merged.full_name, merged.department, merged.office || null, merged.designation || null, merged.employee_id || null,
         merged.mobile_number ?? '', merged.govt_id_number ?? '', merged.photo_url || null, merged.police_zone || null,
         merged.police_sector_number || null, merged.police_sector_name || null, merged.police_point_code || null,
-        merged.police_point_name || null, qrPayload(merged)],
+        merged.police_point_name || null, qrPayload(merged), merged.district ?? null],
     );
     if (isStoredPhoto(existing.photo_url) && existing.photo_url !== res.rows[0].photo_url) replaced = existing.photo_url;
     await audit(client, actor, 'DEPARTMENT_STAFF_UPDATED', [res.rows[0]], 'Department staff edited:');
     return res.rows[0];
   });
   if (replaced) await deleteStoredPhoto(replaced).catch(() => undefined);
-  return { ...(await withPhotoLink(row)), ...(await authority()) };
+  return { ...(await withPhotoLink(row)), ...(await staffCardAuthority()) };
 }
 
 export async function deleteStaff(ids: string[], actor: SessionUser): Promise<number> {
@@ -307,7 +316,7 @@ export async function staffForExport(filters: StaffFilters): Promise<DepartmentS
   const clause = where(filters, params);
   const res = await query<DepartmentStaff>(
     `SELECT * FROM department_staff WHERE ${clause}
-      ORDER BY police_zone NULLS LAST, police_sector_number NULLS LAST, police_sector_name, department, full_name LIMIT 20000`, params);
+      ORDER BY department, full_name, id LIMIT 20000`, params);
   return res.rows;
 }
 

@@ -57,6 +57,8 @@ export interface PassEntity {
   gate_zone_c?: string | null;
   valid_from: string;
   valid_to: string;
+  valid_from_override?: string | null;
+  valid_to_override?: string | null;
   photo_url?: string | null;
   hasPhoto?: boolean;
   cardholder_signature_url?: string | null;
@@ -134,6 +136,8 @@ export interface CreatePassInput {
 }
 
 export interface UpdatePassInput extends Partial<CreatePassInput> {
+  valid_from_override?: string | null;
+  valid_to_override?: string | null;
   status?: PassStatus;
   last_printed_by?: string;
 }

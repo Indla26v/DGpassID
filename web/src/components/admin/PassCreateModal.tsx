@@ -25,7 +25,8 @@ import {
 } from '@/core/domain/types/pass-status.enum';
 import { X, Plus, UserPlus, Camera, Image as ImageIcon, Printer, Upload } from 'lucide-react';
 import { CameraCaptureModal } from '../common/CameraCaptureModal';
-import { PASS_VALID_TO_LABEL } from '@/core/domain/pass-validity';
+import { CAMPUS_PASS_VALID_TO } from '@/core/domain/pass-validity';
+import { projectDateLabel } from '@/core/domain/scheme';
 import { CustomSelect } from '../common/CustomSelect';
 
 interface PassCreateModalProps {
@@ -552,7 +553,7 @@ const PassCreateModalContent: React.FC<PassCreateModalProps> = ({
               <div className="[zoom:0.72]">
                 <PrintableDutyCard pass={previewPass} side="front" hideShadow />
               </div>
-              <p className="text-center text-xs text-slate-600">Valid from print date through {PASS_VALID_TO_LABEL}</p>
+              <p className="text-center text-xs text-slate-600">Valid from print date through {projectDateLabel(CAMPUS_PASS_VALID_TO)}</p>
             </aside>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3">

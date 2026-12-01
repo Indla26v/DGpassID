@@ -1,7 +1,7 @@
 import { ICsvExportService, PassCsvColumn } from '../interfaces/csv-export-service.interface';
 import { PassEntity } from '../domain/entities/pass.entity';
 import { OFFICES } from '../domain/offices';
-import { getPassValidFrom, PASS_VALID_TO } from '../domain/pass-validity';
+import { getPassValidFrom, getPassValidTo } from '../domain/pass-validity';
 
 export class CsvExportService implements ICsvExportService {
   private formatDate(val: unknown): string {
@@ -48,7 +48,7 @@ export class CsvExportService implements ICsvExportService {
     { header: 'Govt ID Number', accessor: (p) => p.govt_id_number },
     { header: 'Status', accessor: (p) => p.status },
     { header: 'Valid From', accessor: (p) => this.formatDate(getPassValidFrom(p)) },
-    { header: 'Valid To', accessor: (p) => (p.pass_type === 'POLICE_FORCE' && p.valid_to) || PASS_VALID_TO },
+    { header: 'Valid To', accessor: getPassValidTo },
     { header: 'Approved By', accessor: (p) => p.approved_by || '' },
     { header: 'Approved At', accessor: (p) => this.formatDate(p.approved_at) },
   ];

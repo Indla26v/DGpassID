@@ -3,6 +3,7 @@ import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { validateMobile, validateGovernmentId } from '@/lib/identity-validation';
 import { withProject } from '@/modules/projects/project-context';
+import { PASS_VALIDITY_FIELDS } from '@/core/domain/pass-validity';
 
 const EDITABLE_FIELDS = [
   'full_name',
@@ -48,6 +49,7 @@ const ADMIN_EXTRA_FIELDS = [
   'office_id',
   'has_hologram',
   'has_official_seal',
+  ...PASS_VALIDITY_FIELDS,
 ];
 
 async function handleGET(
@@ -81,10 +83,15 @@ async function handlePUT(
 
   try {
     const body = await req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+    }
     const isAdmin = auth.user.role === 'ADMIN';
+    if (PASS_VALIDITY_FIELDS.some(field => field in body) && (!isAdmin || existing.pass_type === 'POLICE_FORCE')) {
+      return NextResponse.json({ error: 'Only administrators can edit validity dates on campus duty IDs.' }, { status: 403 });
+    }
     // Zone / sector logins edit officer details, not the posting; posting fields that are unchanged are dropped.
     if (auth.user.role === 'BANDOBAST_OFFICER') {
-      if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
       const POSTING = ['police_zone', 'police_sector_number', 'police_sector_name', 'police_custom_sector', 'security_component', 'police_point_code', 'police_point_name'];
       for (const key of POSTING) {
         if (!(key in body)) continue;

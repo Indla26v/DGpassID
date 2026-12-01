@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
-import { getPassValidFrom, PASS_VALID_TO, toConferenceDate } from '@/core/domain/pass-validity';
+import { getPassPrintedDate, getPassValidFrom, getPassValidTo, toConferenceDate } from '@/core/domain/pass-validity';
 import { findStaffByToken } from '@/modules/department-staff/department-staff.repository';
 
 export async function POST(req: Request) {
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
 
     const today = toConferenceDate(new Date());
     const validFrom = getPassValidFrom(pass);
-    if (isValid && (!validFrom || today < validFrom || today > ((pass.pass_type === 'POLICE_FORCE' && pass.valid_to) || PASS_VALID_TO))) {
+    if (isValid && (!getPassPrintedDate(pass) || today < validFrom || today > getPassValidTo(pass))) {
       isValid = false;
       statusText = 'OUTSIDE_VALIDITY';
     }

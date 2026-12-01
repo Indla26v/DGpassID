@@ -3,7 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { IPdfExportService, PdfExportOptions } from '../interfaces/pdf-export-service.interface';
 import { PassEntity } from '../domain/entities/pass.entity';
 import { OFFICES } from '../domain/offices';
-import { getPassValidFrom, PASS_VALID_TO } from '../domain/pass-validity';
+import { getPassValidFrom, getPassValidTo } from '../domain/pass-validity';
 
 export class PdfExportService implements IPdfExportService {
   private formatDate(val: unknown): string {
@@ -113,7 +113,7 @@ export class PdfExportService implements IPdfExportService {
         : '—';
 
       const validFrom = getPassValidFrom(p);
-      const validPeriod = `${validFrom ? this.formatDate(validFrom) : 'On print'} to ${this.formatDate((p.pass_type === 'POLICE_FORCE' && p.valid_to) || PASS_VALID_TO)}`;
+      const validPeriod = `${validFrom ? this.formatDate(validFrom) : 'On print'} to ${this.formatDate(getPassValidTo(p))}`;
 
       return [
         String(idx + 1),

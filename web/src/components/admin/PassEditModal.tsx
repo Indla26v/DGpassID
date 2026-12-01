@@ -15,6 +15,7 @@ import { AddDepartmentModal } from './AddDepartmentModal';
 import { PassEntity, UpdatePassInput, PersonnelType } from '@/core/domain/entities/pass.entity';
 import { PassStatus, InstitutionType, GovtIdType } from '@/core/domain/types/pass-status.enum';
 import { getDefaultGate, SECURITY_ZONES, type SecurityZoneKey } from '@/core/domain/zones';
+import { getPassValidFrom, getPassValidTo, hasReversedPassValidity, PASS_VALIDITY_ORDER_ERROR } from '@/core/domain/pass-validity';
 import { X, Save, Plus, Camera, CheckCircle, Upload } from 'lucide-react';
 import { CameraCaptureModal } from '../common/CameraCaptureModal';
 
@@ -83,6 +84,15 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
   const [govtIdType, setGovtIdType] = useState<GovtIdType>(pass.govt_id_type);
   const [govtIdNumber, setGovtIdNumber] = useState(pass.govt_id_number || '');
   const [status, setStatus] = useState<PassStatus>(pass.status);
+  const canEditValidity = user.role === 'ADMIN' && pass.pass_type !== 'POLICE_FORCE';
+  const originalFrom = getPassValidFrom(pass);
+  const originalTo = getPassValidTo(pass);
+  const [validFrom, setValidFrom] = useState(originalFrom);
+  const [validTo, setValidTo] = useState(originalTo);
+  const validityEdits = canEditValidity ? {
+    ...(validFrom !== originalFrom ? { valid_from_override: validFrom || null } : {}),
+    ...(validTo !== originalTo ? { valid_to_override: validTo || null } : {}),
+  } : {};
 
   const [zoneA, setZoneA] = useState(pass.zone_a);
   const [zoneB, setZoneB] = useState(pass.zone_b);
@@ -148,6 +158,10 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
       setError('Select a government ID type.');
       return;
     }
+    if (Object.keys(validityEdits).length > 0 && hasReversedPassValidity({ ...pass, ...validityEdits })) {
+      setError(PASS_VALIDITY_ORDER_ERROR);
+      return;
+    }
     setLoading(true);
     setError(null);
 
@@ -170,6 +184,7 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
       }
 
       const updatePayload: UpdatePassInput = {
+        ...validityEdits,
         full_name: fullName.trim(),
         father_or_spouse_name: fatherName.trim(),
         personnel_type: personnelType,
@@ -216,6 +231,7 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
 
   const previewPass: Partial<PassEntity> = {
     ...pass,
+    ...validityEdits,
     ...reassignedAuthority,
     full_name: fullName,
     father_or_spouse_name: fatherName,
@@ -295,6 +311,23 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
                   </label>
                 </div>
               </section>
+
+              {canEditValidity && (
+                <section aria-labelledby="edit-validity" className="operations-panel space-y-2.5 p-3 sm:p-4">
+                  <h3 id="edit-validity" className="text-sm font-semibold text-police-navy">Validity</h3>
+                  <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
+                    <label className="min-w-0 text-xs font-semibold text-slate-700">
+                      Valid from
+                      <input type="date" value={validFrom} onInput={event => setValidFrom(event.currentTarget.value)} className="operations-input mt-1 px-3.5 font-normal" />
+                    </label>
+                    <label className="min-w-0 text-xs font-semibold text-slate-700">
+                      Valid to
+                      <input type="date" value={validTo} onInput={event => setValidTo(event.currentTarget.value)} className="operations-input mt-1 px-3.5 font-normal" />
+                    </label>
+                  </div>
+                  <p className="text-xs text-slate-600">Clear a date to use the print date or the default expiry.</p>
+                </section>
+              )}
 
               <section aria-labelledby="edit-affiliation" className="operations-panel space-y-2.5 p-3 sm:p-4">
                 <h3 id="edit-affiliation" className="text-sm font-semibold text-police-navy">Affiliation and status</h3>

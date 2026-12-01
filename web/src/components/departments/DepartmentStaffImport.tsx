@@ -4,7 +4,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
 import { useDepartments } from './useDepartments';
-import { parseDepartmentStaff, staffFileFacts, type DepartmentStaffRow, type StaffFileFacts } from '@/lib/department-staff-import';
+import { parseDepartmentStaff, type DepartmentStaffRow, type StaffFileFacts } from '@/lib/department-staff-import';
 import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
 import { DutyPointPicker } from './PostingPicker';
 import { findDutyPoint } from '@/core/domain/police-zones';
@@ -12,6 +12,7 @@ import { pointLabel } from '@/core/domain/department-staff';
 
 const BATCH = 100;
 type Result = { created: number; updated: number; problems: { row: number; name: string; text: string; error: boolean }[] };
+const hasPhoto = (row: DepartmentStaffRow) => Boolean(row.photoReference || (row.embeddedPhoto && 'bytes' in row.embeddedPhoto));
 
 /**
  * Bulk import of department staff from .xlsx / .xls / .csv. Files without a Department column get one department for
@@ -38,8 +39,7 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
     setRows([]);
     try {
       const buffer = await file.arrayBuffer();
-      const parsed = parseDepartmentStaff(buffer);
-      const info = staffFileFacts(buffer, file.name);
+      const { rows: parsed, facts: info } = parseDepartmentStaff(buffer, file.name);
       setRows(parsed);
       setFacts(info);
       setFileName(file.name);
@@ -52,10 +52,12 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
 
   const withoutDepartment = rows.filter(row => !row.record.department).length;
   const needsDepartment = withoutDepartment > 0 && !fileDepartment.trim();
-  const postingColumns = facts?.duty.hasDutyColumns ?? false;
+  const postingColumns = facts?.hasPostingColumns ?? false;
   const warnings = rows.filter(row => row.dutyWarning).length;
-  const photos = rows.filter(row => row.embeddedPhoto && 'bytes' in row.embeddedPhoto || row.photoReference).length;
+  const photos = rows.filter(hasPhoto).length;
   const preview = useMemo(() => rows.slice(0, 200), [rows]);
+  const selectedPoint = !postingColumns && filePoint ? findDutyPoint(filePoint) : undefined;
+  const filePointLabel = selectedPoint ? pointLabel(selectedPoint) : filePoint;
 
   const run = async () => {
     if (!rows.length || needsDepartment) return;
@@ -72,14 +74,10 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
           let photo: string | undefined = row.photoReference || undefined;
           const picture = row.embeddedPhoto;
           if (picture && 'bytes' in picture) {
-            photo = await readPolicePersonnelPhoto(new Blob([picture.bytes as BlobPart], { type: picture.mime })).catch(() => undefined);
+            photo = await readPolicePersonnelPhoto(new Blob([picture.bytes as BlobPart], { type: picture.mime })).catch(() => photo);
           }
-          const { police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name, ...rest } = row.record;
-          void police_point_name;
-          const own = row.hasPosting
-            ? { police_zone, police_sector_number, police_sector_name, police_point_code }
-            : !postingColumns && filePoint ? { police_zone: '', police_point_code: filePoint } : {};
-          return { ...rest, department: rest.department || fileDepartment, ...own, photo_url: photo };
+          const posting = row.posting ?? (!postingColumns && filePoint ? { police_point_code: filePoint } : {});
+          return { ...row.record, department: row.record.department || fileDepartment, ...posting, photo_url: photo };
         }));
         setProgress({ done: start, total: rows.length, stage: 'Saving' });
         const response = await fetch('/api/department-staff', {
@@ -116,8 +114,10 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
         <div>
           <h3 className="text-base font-semibold text-police-navy">Import department staff</h3>
           <p className="mt-0.5 text-xs text-slate-600">
-            Excel (.xlsx, .xls) or CSV. Only a Name column is needed; Department, Designation, Office, Mobile, Aadhaar, Employee ID,
-            Zone / Sector / Sub-sector / Point and Photo columns are read when present. The same person (Aadhaar, or name + mobile) is updated, not added twice.
+            Upload Excel (.xlsx, .xls) or CSV with Name, Department, Aadhaar, Mobile, Designation, Duty point, Photo, District and Place of working.
+            Columns can be in any order, and titles above the header are skipped. Only Name is required in the file.
+            Photos can be links or embedded pictures. Duty point text is printed on the ID card.
+            Existing staff are matched by Aadhaar or by name and mobile.
           </p>
         </div>
         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={event => void choose(event)} />
@@ -129,7 +129,10 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
       {rows.length > 0 && facts && (<>
         <p className="flex items-center gap-2 text-xs text-slate-700">
           <FileSpreadsheet aria-hidden="true" className="size-4 text-police-crimson" />
-          <span><b>{fileName}</b>: {rows.length} staff{photos ? `, ${photos} with photos` : ''}{postingColumns ? ', with duty point columns' : ''}.</span>
+          <span>
+            <b>{fileName}</b>: {rows.length} staff{photos ? `, ${photos} with photos` : ''}{postingColumns ? ', with duty point columns' : ''}.
+            {facts.headerRow > 1 ? ` Headers found on row ${facts.headerRow}.` : ''}
+          </span>
         </p>
 
         {(!facts.hasDepartmentColumn || withoutDepartment > 0) && (
@@ -149,7 +152,7 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
             <div>
               <p className="text-sm font-semibold text-police-navy">Duty point for every row (optional)</p>
               <p className="text-xs text-slate-600">
-                This file has no duty point column. Choose one point for everyone, or leave “No duty point” and allot points later from the Directory.
+                No duty point column was found. Use the workbook version with that column to import each person's duty point, or choose one point for everyone below.
               </p>
             </div>
             <div className="max-w-xl"><DutyPointPicker value={filePoint} onChange={setFilePoint} /></div>
@@ -157,24 +160,26 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
         )}
 
         <div className="max-h-[26rem] overflow-auto rounded-2xl border border-slate-200">
-          <table className="w-full min-w-[720px] text-left text-xs">
+          <table className="w-full min-w-[920px] text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 text-slate-600">
-              <tr>{['Row', 'Name', 'Department', 'Designation', 'Mobile', 'Duty point'].map(head => <th key={head} scope="col" className="px-2.5 py-2 font-semibold">{head}</th>)}</tr>
+              <tr>{['Row', 'Name', 'Department', 'Aadhaar', 'Mobile', 'Designation', 'Duty point', 'Photo', 'District', 'Place of working'].map(head => <th key={head} scope="col" className="px-2.5 py-2 font-semibold">{head}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {preview.map(row => (
                 <tr key={row.sourceRow}>
                   <td className="px-2.5 py-1.5 text-slate-500">{row.sourceRow}</td>
                   <td className="px-2.5 py-1.5 font-semibold text-police-navy">{row.record.full_name || <span className="text-rose-700">Missing name</span>}</td>
-                  <td className="px-2.5 py-1.5">{row.record.department || fileDepartment || <span className="text-amber-800">None</span>}{row.record.office ? ` · ${row.record.office}` : ''}</td>
-                  <td className="px-2.5 py-1.5">{row.record.designation || '—'}</td>
+                  <td className="px-2.5 py-1.5">{row.record.department || fileDepartment || <span className="text-amber-800">None</span>}</td>
+                  <td className="px-2.5 py-1.5 whitespace-nowrap tabular-nums">{row.record.govt_id_number ? `•••• ${row.record.govt_id_number.replace(/\D/g, '').slice(-4)}` : '—'}</td>
                   <td className="px-2.5 py-1.5 tabular-nums">{row.record.mobile_number || '—'}</td>
+                  <td className="px-2.5 py-1.5">{row.record.designation || '—'}</td>
                   <td className="px-2.5 py-1.5">
-                    {row.hasPosting ? (row.record.police_point_name || [row.record.police_zone, row.record.police_sector_number].filter(Boolean).join(' · '))
-                      : !postingColumns && filePoint ? <span className="text-slate-600">{findDutyPoint(filePoint) ? pointLabel(findDutyPoint(filePoint)!) : filePoint}</span>
-                        : <span className="text-slate-500">Not posted</span>}
+                    {row.dutyPointLabel || filePointLabel || '—'}
                     {row.dutyWarning && <span className="block text-amber-800">{row.dutyWarning}</span>}
                   </td>
+                  <td className="px-2.5 py-1.5">{hasPhoto(row) ? 'Present' : '—'}</td>
+                  <td className="px-2.5 py-1.5">{row.record.district || '—'}</td>
+                  <td className="px-2.5 py-1.5">{row.record.office || '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -187,7 +192,7 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
             Import {rows.length} staff
           </PillButton>
           {needsDepartment && <span className="text-xs text-amber-900">Choose the department first.</span>}
-          {warnings > 0 && <span className="text-xs text-amber-900">{warnings} rows have a duty point that was not found (or is in several places): they are imported without one.</span>}
+          {warnings > 0 && <span className="text-xs text-amber-900">Review duty details for {warnings} {warnings === 1 ? 'row' : 'rows'}.</span>}
         </div>
       </>)}
 

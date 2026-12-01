@@ -6,12 +6,12 @@ import { CustomSelect } from '../common/CustomSelect';
 import { PillButton } from '../common/PillButton';
 import { CollectionPagination } from '../common/CollectionFeedback';
 import { useDebouncedValue } from '../common/usePassCollection';
-import { STAFF_STATUS_LABELS, staffDepartmentLine, type DepartmentStaff } from '@/core/domain/department-staff';
+import { STAFF_STATUS_LABELS, type DepartmentStaff } from '@/core/domain/department-staff';
 import { resolveDutyPosting } from '@/core/domain/police-zones';
 import { formatPhotoUrl } from '@/lib/identity-validation';
 import { DepartmentStaffForm } from './DepartmentStaffForm';
 import { DepartmentCardPrint } from './DepartmentCardPrint';
-import { DutyPointPicker, useDutyPointOptions } from './PostingPicker';
+import { DutyPointPicker } from './PostingPicker';
 import { ManageDepartmentsDialog } from './ManageDepartmentsDialog';
 import { useDepartments } from './useDepartments';
 
@@ -23,7 +23,6 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
   const [managing, setManaging] = useState(false);
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState('');
-  const [point, setPoint] = useState('');
   const [posting, setPosting] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
@@ -38,14 +37,13 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
   const [printing, setPrinting] = useState<{ ids?: string[]; filters?: Record<string, string> } | null>(null);
   // Duty point being allotted to the ticked staff (null = panel closed, '' = clear their point).
   const [allotPoint, setAllotPoint] = useState<string | null>(null);
-  const pointOptions = useDutyPointOptions();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const debounced = useDebouncedValue(search);
 
   const filters = useMemo(() => Object.fromEntries(Object.entries({
-    search: debounced, department, point, posting, status,
-  }).filter(([, value]) => value)) as Record<string, string>, [debounced, department, point, posting, status]);
+    search: debounced, department, posting, status,
+  }).filter(([, value]) => value)) as Record<string, string>, [debounced, department, posting, status]);
   useEffect(() => { setPage(0); setPicked(new Set()); }, [filters]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -111,7 +109,6 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
   const departmentOptions = departmentList;
   const selects = [
     { label: 'Department', value: department, onChange: setDepartment, options: departmentOptions.map(item => ({ value: item, label: item })), all: 'All departments', searchable: true },
-    { label: 'Duty point', value: point, onChange: setPoint, options: pointOptions, all: 'All duty points', searchable: true },
     { label: 'Allotted', value: posting, onChange: setPosting, options: [{ value: 'POSTED', label: 'On a duty point' }, { value: 'NOT_POSTED', label: 'No duty point yet' }], all: 'Allotted or not' },
     { label: 'ID card', value: status, onChange: setStatus, options: Object.entries(STAFF_STATUS_LABELS).map(([value, text]) => ({ value, label: text })), all: 'Any card status' },
   ];
@@ -121,9 +118,9 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
       <div className="space-y-3 border-b border-slate-200 p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative block min-w-[12rem] flex-1">
-            <span className="sr-only">Search staff</span>
+            <span className="sr-only">Search staff or duty point</span>
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
-            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, mobile, designation, office or pass number"
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, mobile or duty point"
               className="operations-input pl-9 pr-3" />
           </label>
           {!readOnly && <PillButton type="button" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEditing('new')}>New staff</PillButton>}
@@ -133,7 +130,7 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
           <PillButton type="button" size="sm" variant="outline" icon={<Printer className="size-3.5" />} disabled={!total}
             onClick={() => setPrinting({ filters })}>Print matching</PillButton>
         </div>
-        <div role="group" aria-label="Staff filters" className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-[1fr_1.6fr_1fr_1fr]">
+        <div role="group" aria-label="Staff filters" className="grid min-w-0 gap-2 sm:grid-cols-3">
           {selects.map(item => (
             <div key={item.label} className="min-w-0 space-y-1">
               <span aria-hidden="true" className="block pl-2 text-xs font-semibold text-slate-600">{item.label}</span>
@@ -207,7 +204,7 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
                       </span>
                     </span>
                   </th>
-                  <td className="px-2 py-2 align-top text-xs text-slate-800">{staffDepartmentLine(row)}</td>
+                  <td className="px-2 py-2 align-top text-xs text-slate-800">{row.department}</td>
                   <td className="px-2 py-2 align-top text-xs">
                     {row.police_point_name ? (<>
                       <span className="block font-medium text-slate-900">{row.police_point_name}</span>
@@ -247,7 +244,7 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
 
       {managing && <ManageDepartmentsDialog readOnly={readOnly} onClose={() => setManaging(false)} />}
       {editing && <DepartmentStaffForm staff={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={changed} />}
-      {printing && <DepartmentCardPrint ids={printing.ids} filters={printing.filters} onClose={() => setPrinting(null)}
+      {printing && <DepartmentCardPrint ids={printing.ids} filters={printing.filters} readOnly={readOnly} onClose={() => setPrinting(null)} onEdited={changed}
         onPrinted={count => changed(`${count} ID card${count === 1 ? '' : 's'} recorded as printed.`)} />}
     </section>
   );

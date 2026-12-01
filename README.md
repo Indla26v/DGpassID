@@ -24,6 +24,8 @@ npm run build
 npm start
 ```
 
+Apply [campus-pass-validity.sql](web/db/campus-pass-validity.sql) to the web app database before using editable campus ID validity dates.
+
 Default credentials:
 - Administrator: `admin` (or `admin@dgp.local`)
 - ID Print Team: `print` (or `print@dgp.local`)

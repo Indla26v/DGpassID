@@ -69,7 +69,7 @@ interface PoliceStats {
 
 /** Sections that show their own figures (Dashboard) or don't need the force counts (Deployment group). */
 /** Scan & Issue is hidden from the menu for now; set to true to show it again. */
-const SHOW_MESSAGES = true;
+const SHOW_MESSAGES = false;
 const SHOW_SCAN = false;
 
 const NO_COUNT_TILES: string[] = ['dashboard', 'selection', 'points', 'incharges'];
@@ -436,7 +436,7 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
 
       {isSp && activeTab === 'export' && <PoliceExportPanel knownDistricts={stats?.districts ?? []} />}
 
-      {isSp && activeTab === 'messages' && <MessagingPanel knownDistricts={stats?.districts ?? []} />}
+      {SHOW_MESSAGES && isSp && activeTab === 'messages' && <MessagingPanel knownDistricts={stats?.districts ?? []} />}
 
       {isSp && activeTab === 'selection' && (
         <OfficerSelectionPanel knownDistricts={stats?.districts ?? []} onAllotted={() => { fetchStats(); refresh(); }} />

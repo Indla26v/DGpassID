@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookUser, CheckCircle2, Clock, FileDown, MapPin, Printer, Upload, Users } from 'lucide-react';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
 import { OperationsHeader } from '../common/OperationsHeader';
-import { CustomSelect } from '../common/CustomSelect';
+import { CustomSelect, type CustomSelectOption } from '../common/CustomSelect';
 import { PillButton } from '../common/PillButton';
 import { useOptionalScheme } from '../projects/SchemeProvider';
 import { useDepartments } from './useDepartments';
@@ -16,19 +16,19 @@ import { DepartmentCardPrint } from './DepartmentCardPrint';
 type Section = 'directory' | 'import' | 'print' | 'export';
 interface Summary { total: number; posted: number; printed: number; byDepartment: { department: string; count: number }[] }
 
-/** Department / duty point / allotted choices shared by the Print and Export sections. */
-function useStaffFilters() {
+/** Department and posting filters shared by the Print and Export sections. */
+function useStaffFilters(pointOptions?: CustomSelectOption[]) {
   const [department, setDepartment] = useState('');
   const [point, setPoint] = useState('');
   const [posting, setPosting] = useState('');
-  const pointOptions = useDutyPointOptions();
-  const filters = useMemo(() => Object.fromEntries(Object.entries({ department, point, posting }).filter(([, value]) => value)) as Record<string, string>,
-    [department, point, posting]);
+  const hasDutyPointFilter = pointOptions !== undefined;
+  const filters = useMemo(() => Object.fromEntries(Object.entries({ department, point: hasDutyPointFilter ? point : '', posting }).filter(([, value]) => value)) as Record<string, string>,
+    [department, point, posting, hasDutyPointFilter]);
   const controls = (departments: string[]) => (
-    <div className="grid gap-2 sm:grid-cols-[1fr_1.6fr_1fr]">
+    <div className={`grid gap-2 ${hasDutyPointFilter ? 'sm:grid-cols-[1fr_1.6fr_1fr]' : 'sm:grid-cols-2'}`}>
       {[
         { label: 'Department', value: department, onChange: setDepartment, all: 'All departments', options: departments.map(item => ({ value: item, label: item })) },
-        { label: 'Duty point', value: point, onChange: setPoint, all: 'All duty points', options: pointOptions },
+        ...(pointOptions ? [{ label: 'Duty point', value: point, onChange: setPoint, all: 'All duty points', options: pointOptions }] : []),
         { label: 'Allotted', value: posting, onChange: setPosting, all: 'Allotted or not', options: [{ value: 'POSTED', label: 'On a duty point' }, { value: 'NOT_POSTED', label: 'No duty point yet' }] },
       ].map(item => (
         <div key={item.label} className="min-w-0 space-y-1">
@@ -48,7 +48,8 @@ export function DepartmentStaffPortal() {
   const [section, setSection] = useState<Section>('directory');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const print = useStaffFilters();
+  const pointOptions = useDutyPointOptions();
+  const print = useStaffFilters(pointOptions);
   const exporter = useStaffFilters();
   const [printing, setPrinting] = useState<Record<string, string> | null>(null);
   const [printNotice, setPrintNotice] = useState('');
@@ -115,7 +116,8 @@ export function DepartmentStaffPortal() {
             <PillButton type="button" variant="outline" icon={<Printer className="size-4" />} onClick={() => setPrinting({ ...print.filters })}>Print all matching (reprint)</PillButton>
           </div>
           {printNotice && <p role="status" className="text-sm text-emerald-800">{printNotice}</p>}
-          {printing && <DepartmentCardPrint filters={printing} onClose={() => setPrinting(null)}
+          {printing && <DepartmentCardPrint filters={printing} readOnly={readOnly} onClose={() => setPrinting(null)}
+            onEdited={message => { setPrintNotice(message); changed(); }}
             onPrinted={count => { setPrintNotice(`${count} ID card${count === 1 ? '' : 's'} recorded as printed.`); changed(); }} />}
         </section>
       )}
@@ -123,7 +125,7 @@ export function DepartmentStaffPortal() {
         <section aria-label="Export department staff" className="operations-panel operations-enter space-y-3 p-4">
           <div>
             <h3 className="text-base font-semibold text-police-navy">Export</h3>
-            <p className="text-xs text-slate-600">Excel list with each staff member's duty point (and its zone and sector). Staff without a duty point are listed as “Not posted”.</p>
+            <p className="text-xs text-slate-600">Download staff and their duty points, grouped by department.</p>
           </div>
           {exporter.controls(departments)}
           <a href={`/api/department-staff/export?${new URLSearchParams(exporter.filters)}`}

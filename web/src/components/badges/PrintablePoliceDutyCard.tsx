@@ -13,7 +13,7 @@ interface PrintablePoliceDutyCardProps {
   scale?: number;
   className?: string;
   hideShadow?: boolean;
-  /** Department staff (Departments tab): shown as Dept and Designation in place of Rank and Number. */
+  /** Department staff badges use department, designation and the duty point name. */
   staff?: { department: string; designation: string };
 }
 
@@ -31,6 +31,7 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
   const photo = pass.photo_url ? formatPhotoUrl(pass.photo_url) : '';
   const fullName = pass.full_name || '—';
   const rank = (staff ? staff.designation : displayRank(pass.rank || pass.designation_or_trade)) || '—';
+  const dutyPoint = pass.police_point_name?.trim() || '—';
   // police_sector_name holds the sub-sector when one is assigned; show the sector and sub-sector separately.
   const posting = resolveDutyPosting(pass.police_zone, pass.police_sector_number, pass.police_sector_name);
   const subSector = posting.subSector ? posting.subSector.toUpperCase() : '';
@@ -65,7 +66,9 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
       id="printableCard"
       className={`printable-card-size grid select-none overflow-hidden rounded-lg border border-[#08224b] bg-white text-[#08224b] ${hideShadow ? '' : 'shadow-xl'} ${className}`}
       style={{
-        gridTemplateRows: `38px 65px 30px minmax(0,1fr) 28px ${subSector ? 80 : 68}px 59px 19px`,
+        gridTemplateRows: staff
+          ? '38px 65px 30px minmax(0,1fr) 68px 75px 19px'
+          : `38px 65px 30px minmax(0,1fr) 28px ${subSector ? 80 : 68}px 59px 19px`,
         ...(scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: 'top center' } : {}),
       }}
     >
@@ -113,16 +116,25 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
         </dl>
       </div>
 
-      <div className="flex items-center justify-center border-b border-[#08224b] px-2 text-center">
-        <span className={`line-clamp-2 break-words font-black leading-tight ${formattedZone.length > 42 ? 'text-[10px]' : 'text-[12px]'}`}>{formattedZone}</span>
-      </div>
+      {!staff && (
+        <div className="flex items-center justify-center border-b border-[#08224b] px-2 text-center">
+          <span className={`line-clamp-2 break-words font-black leading-tight ${formattedZone.length > 42 ? 'text-[10px]' : 'text-[12px]'}`}>{formattedZone}</span>
+        </div>
+      )}
 
       <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_83px] border-b border-[#08224b]">
-        <div className="flex min-w-0 flex-col gap-1 border-r border-[#08224b] px-2 py-1.5 font-black uppercase leading-tight">
-          <p className="text-[12px]">Sector number: {number}</p>
-          <p className={`break-words text-[10px] ${subSector ? 'line-clamp-2' : 'line-clamp-4'}`}>Sector name: {sectorName}</p>
-          {subSector && <p className="line-clamp-2 break-words text-[10px]">Sub-sector: {subSector}</p>}
-        </div>
+        {staff ? (
+          <dl className="flex min-w-0 flex-col justify-center gap-0.5 border-r border-[#08224b] px-1.5 py-0.5 leading-tight">
+            <dt className="text-[10px] font-black uppercase">Duty point</dt>
+            <dd className={`line-clamp-5 font-bold ${dutyPoint.length > 72 ? 'break-all text-[8px] leading-[10px]' : 'text-[11px] [overflow-wrap:anywhere]'}`}>{dutyPoint}</dd>
+          </dl>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-1 border-r border-[#08224b] px-2 py-1.5 font-black uppercase leading-tight">
+            <p className="text-[12px]">Sector number: {number}</p>
+            <p className={`break-words text-[10px] ${subSector ? 'line-clamp-2' : 'line-clamp-4'}`}>Sector name: {sectorName}</p>
+            {subSector && <p className="line-clamp-2 break-words text-[10px]">Sub-sector: {subSector}</p>}
+          </div>
+        )}
         <div className="grid place-items-center">
           {qr?.payload === payload && <img src={qr.url} alt="Verification QR code" className="size-[64px] object-contain" />}
         </div>
@@ -139,7 +151,8 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
         </div>
         <div className="flex min-w-0 flex-col items-center justify-end px-2 pb-1 pt-0.5">
           {pass.authority_signature_url && (
-            <img src={pass.authority_signature_url} alt="Issuing authority signature" className="min-h-0 max-h-[24px] max-w-full object-contain" />
+            <img src={pass.authority_signature_url} alt="Issuing authority signature"
+              className={`min-h-0 max-w-full object-contain ${staff ? 'max-h-[40px]' : 'max-h-[24px]'}`} />
           )}
           <div className="w-full border-t border-[#08224b] pt-0.5 leading-tight">
             <p className="text-[7.5px] font-bold uppercase">Authority signature (with seal)</p>

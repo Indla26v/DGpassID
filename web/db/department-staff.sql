@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS department_staff (
   updated_at           timestamptz NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE department_staff ADD COLUMN IF NOT EXISTS district varchar(120);
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_department_staff_pass_number ON department_staff (project_id, pass_number);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_department_staff_aadhaar ON department_staff (project_id, govt_id_number) WHERE govt_id_number <> '';
 CREATE INDEX IF NOT EXISTS idx_department_staff_department ON department_staff (project_id, department);
