@@ -7,8 +7,9 @@
 // passes (authority_signature_url, cardholder_signature_url).
 //
 // The passes trigger snapshot_office_signature keeps a pass's signature snapshot from changing; it is switched off only
-// inside the one transaction that swaps each inline value for its reference (the image itself is identical).
-// Safe to re-run: only values still inline are touched.
+// inside short per-batch transactions that swap each inline value for its reference (the image itself is identical).
+// Batches of a few hundred passes keep the table lock to milliseconds, so the live app is not held up; a batch that
+// collides with live traffic (deadlock / lock timeout) is retried. Safe to re-run: only values still inline are touched.
 //
 // Run from web/ with the database and storage settings in the environment:
 //   DATABASE_URL=... PHOTO_S3_ENDPOINT=... PHOTO_S3_REGION=... PHOTO_S3_ACCESS_KEY_ID=... \
@@ -70,32 +71,64 @@ for (const { value } of rows) {
 console.log(`${references.size} image files (${(bytesTotal / 1024).toFixed(0)} KB)${dryRun ? ' would be' : ''} stored`);
 
 const counts = {};
-const run = async (label, sql, params) => {
-  const res = await db.query(sql, params);
-  counts[label] = (counts[label] ?? 0) + (res.rowCount ?? 0);
-};
-await db.query('BEGIN');
-try {
-  await db.query("SET LOCAL lock_timeout = '10s'");
-  await db.query('ALTER TABLE passes DISABLE TRIGGER snapshot_office_signature');
-  for (const [inline, reference] of references) {
-    await run('pass_offices', 'UPDATE pass_offices SET signature_url = $2 WHERE signature_url = $1', [inline, reference]);
-    await run('pass_offices preset', `UPDATE pass_offices SET signature_preset = jsonb_set(signature_preset, '{sourceUrl}', to_jsonb($2::text))
-      WHERE signature_preset->>'sourceUrl' = $1`, [inline, reference]);
-    await run('conference signature', "UPDATE conference_configs SET value = $2 WHERE key = 'authority_signature_url' AND value = $1", [inline, reference]);
-    await run('conference preset', `UPDATE conference_configs SET value = jsonb_set(value::jsonb, '{sourceUrl}', to_jsonb($2::text))::text
-      WHERE key = 'authority_signature_preset' AND value::jsonb->>'sourceUrl' = $1`, [inline, reference]);
-    await run('zone_signatures', 'UPDATE zone_signatures SET signature_url = $2 WHERE signature_url = $1', [inline, reference]);
-    await run('zone_signatures preset', `UPDATE zone_signatures SET preset = jsonb_set(preset, '{sourceUrl}', to_jsonb($2::text))
-      WHERE preset->>'sourceUrl' = $1`, [inline, reference]);
-    await run('passes authority', 'UPDATE passes SET authority_signature_url = $2 WHERE authority_signature_url = $1', [inline, reference]);
-    await run('passes cardholder', 'UPDATE passes SET cardholder_signature_url = $2 WHERE cardholder_signature_url = $1', [inline, reference]);
+const add = (label, res) => { counts[label] = (counts[label] ?? 0) + (res.rowCount ?? 0); };
+const RETRY = new Set(['40P01', '55P03', '40001']);
+/** One short transaction (rolled back on a dry run), retried when it collides with live traffic. */
+async function inTransaction(work) {
+  for (let attempt = 1; ; attempt++) {
+    const before = { ...counts };
+    try {
+      await db.query('BEGIN');
+      await db.query("SET LOCAL lock_timeout = '3s'");
+      await work();
+      await db.query(dryRun ? 'ROLLBACK' : 'COMMIT');
+      return;
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => undefined);
+      Object.keys(counts).forEach(key => { counts[key] = before[key] ?? 0; });
+      if (!RETRY.has(error.code) || attempt >= 8) throw error;
+      await new Promise(resolve => setTimeout(resolve, 300 * attempt));
+    }
   }
-  await db.query('ALTER TABLE passes ENABLE TRIGGER snapshot_office_signature');
-  await db.query(dryRun ? 'ROLLBACK' : 'COMMIT');
+}
+
+// Byte-for-byte match through a short fingerprint, so the database never sends the images back.
+const byHash = Object.fromEntries([...references].map(([inline, reference]) => [crypto.createHash('md5').update(inline, 'utf8').digest('hex'), reference]));
+try {
+  // Settings: offices, SP signature, zone logins (small tables, one transaction).
+  await inTransaction(async () => {
+    for (const [inline, reference] of references) {
+      add('pass_offices', await db.query('UPDATE pass_offices SET signature_url = $2 WHERE signature_url = $1', [inline, reference]));
+      add('pass_offices preset', await db.query(`UPDATE pass_offices SET signature_preset = jsonb_set(signature_preset, '{sourceUrl}', to_jsonb($2::text))
+        WHERE signature_preset->>'sourceUrl' = $1`, [inline, reference]));
+      add('conference signature', await db.query("UPDATE conference_configs SET value = $2 WHERE key = 'authority_signature_url' AND value = $1", [inline, reference]));
+      add('conference preset', await db.query(`UPDATE conference_configs SET value = jsonb_set(value::jsonb, '{sourceUrl}', to_jsonb($2::text))::text
+        WHERE key = 'authority_signature_preset' AND value::jsonb->>'sourceUrl' = $1`, [inline, reference]));
+      add('zone_signatures', await db.query('UPDATE zone_signatures SET signature_url = $2 WHERE signature_url = $1', [inline, reference]));
+      add('zone_signatures preset', await db.query(`UPDATE zone_signatures SET preset = jsonb_set(preset, '{sourceUrl}', to_jsonb($2::text))
+        WHERE preset->>'sourceUrl' = $1`, [inline, reference]));
+    }
+  });
+
+  // Passes, a few hundred at a time.
+  const { rows: ids } = await db.query(`SELECT id FROM passes
+    WHERE authority_signature_url LIKE 'data:image/%' OR cardholder_signature_url LIKE 'data:image/%' ORDER BY id`);
+  const BATCH = 300;
+  for (let start = 0; start < ids.length; start += BATCH) {
+    const batch = ids.slice(start, start + BATCH).map(row => row.id);
+    await inTransaction(async () => {
+      await db.query('ALTER TABLE passes DISABLE TRIGGER snapshot_office_signature');
+      add('passes authority', await db.query(`UPDATE passes p SET authority_signature_url = m.ref
+        FROM jsonb_each_text($2::jsonb) AS m(h, ref) WHERE p.id = ANY($1::uuid[]) AND md5(p.authority_signature_url) = m.h`, [batch, JSON.stringify(byHash)]));
+      add('passes cardholder', await db.query(`UPDATE passes p SET cardholder_signature_url = m.ref
+        FROM jsonb_each_text($2::jsonb) AS m(h, ref) WHERE p.id = ANY($1::uuid[]) AND md5(p.cardholder_signature_url) = m.h`, [batch, JSON.stringify(byHash)]));
+      await db.query('ALTER TABLE passes ENABLE TRIGGER snapshot_office_signature');
+    });
+    process.stdout.write(`\r… passes ${Math.min(start + BATCH, ids.length)} of ${ids.length}`);
+  }
+  if (ids.length) process.stdout.write('\n');
 } catch (error) {
-  await db.query('ROLLBACK');
-  console.error(`rolled back: ${error.message}`);
+  console.error(`stopped: ${error.message} (finished batches are kept; run again to continue)`);
   process.exitCode = 1;
 }
 console.log(`${dryRun ? 'would update' : 'updated'} rows:`, counts);
