@@ -113,7 +113,7 @@ export interface StaffFileFacts {
 }
 
 /** Pictures of an old-format .xls workbook, or nothing for other files. */
-function xlsPhotos(buffer: ArrayBuffer, photoColumn: number, sourceRows: ReadonlySet<number>) {
+export function xlsPhotos(buffer: ArrayBuffer, photoColumn: number, sourceRows: ReadonlySet<number>) {
   const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
   if (head[0] !== 0xD0 || head[1] !== 0xCF || head[2] !== 0x11 || head[3] !== 0xE0) return undefined;
   try {
