@@ -1120,6 +1120,31 @@ export class PostgresPassRepository implements IPassRepository {
     return result;
   }
 
+  /** Card sector name: printed on the ID card instead of the scheme's sector name (null clears it). */
+  async setPoliceCardSectorName(ids: string[], name: string | null, actor: SessionUser): Promise<{ updated: number }> {
+    assertPoliceWritable();
+    return withTransaction(async client => {
+      const { rows } = await client.query<{ pass_number: string; office_id: string | null }>(
+        `UPDATE passes SET police_custom_sector = $3, updated_at = NOW()
+          WHERE id = ANY($1::uuid[]) AND pass_type = 'POLICE_FORCE' AND pass_office_visible($2, office_id) AND ${policeProjectClause('passes')}
+            AND COALESCE(police_sector_number, '') <> '' AND COALESCE(police_sector_name, '') <> 'OTHERS'
+            AND police_custom_sector IS DISTINCT FROM $3
+          RETURNING pass_number, office_id`,
+        [ids, officeScope(actor), name],
+      );
+      if (rows.length) {
+        await client.query(
+          `INSERT INTO audit_logs (pass_number, action, performed_by, user_role, details, office_id, project_id)
+           SELECT r.pass_number, 'PASS_UPDATED', $2, $3, $4, r.office_id, $5
+             FROM jsonb_to_recordset($1::jsonb) AS r(pass_number text, office_id text)`,
+          [JSON.stringify(rows), actor.email, actor.role,
+            name ? `Card sector name set to ${name}.` : 'Card sector name cleared.', currentProject()?.id ?? null],
+        );
+      }
+      return { updated: rows.length };
+    });
+  }
+
   async bulkIssuePolicePasses(options: PassFilterOptions, actor: SessionUser, dryRun: boolean): Promise<{ count: number }> {
     // Printed, not yet issued badges matching the Directory filters (and the actor's zones / office).
     const { whereClause, params } = this.buildFilterQuery({ ...options, passType: 'POLICE_FORCE', status: 'PRINTED' }, false, actor);

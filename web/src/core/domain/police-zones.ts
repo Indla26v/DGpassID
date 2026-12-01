@@ -55,7 +55,8 @@ export function formatPoliceSectorAccess(
   const sNum = (sectorNumber || '—').trim().toUpperCase();
 
   let sName = (sectorName || 'NOT YET ALLOTTED').trim().toUpperCase();
-  if (sName === 'OTHERS' && customSector && customSector.trim()) {
+  // A card sector name set on the pass (or the "OTHERS" custom location) is printed instead of the scheme name.
+  if (customSector && customSector.trim()) {
     sName = customSector.trim().toUpperCase();
   }
 

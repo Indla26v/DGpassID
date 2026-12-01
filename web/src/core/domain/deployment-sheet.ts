@@ -64,7 +64,7 @@ export function buildSectorWiseBlocks(officers: SheetOfficer[]): SectorWiseBlock
       const subSector = subSectorIndex >= 0 ? sector!.subSectors![subSectorIndex] : null;
 
       const zoneLabel = zone ? `Zone ${zone.number}: ${zone.name}` : zoneName;
-      const customName = officer.police_sector_name === 'OTHERS' && officer.police_custom_sector ? officer.police_custom_sector : officer.police_sector_name;
+      const customName = officer.police_custom_sector ? officer.police_custom_sector : officer.police_sector_name;
       const sectorLabel = sector ? `${sector.number}: ${sector.name}`
         : officer.police_sector_number ? `${officer.police_sector_number}${customName ? `: ${customName}` : ''}` : 'Sector not assigned';
 

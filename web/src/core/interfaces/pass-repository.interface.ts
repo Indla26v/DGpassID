@@ -83,6 +83,7 @@ export interface IReadablePassRepository {
   bulkIssuePolicePasses(options: PassFilterOptions, actor: SessionUser, dryRun: boolean): Promise<{ count: number }>;
   /** Permanently deletes police officers of the current project (incharge / local officer allotments go with them). */
   deletePolicePasses(ids: string[], actor: SessionUser): Promise<{ deleted: number }>;
+  setPoliceCardSectorName(ids: string[], name: string | null, actor: SessionUser): Promise<{ updated: number }>;
   getDepartmentCounts(actor: SessionUser): Promise<{ department: string; count: number }[]>;
   getStatistics(actor: SessionUser, includeRegistryTotal?: boolean): Promise<PassStatistics>;
   getPoliceForceStatistics(actor: SessionUser): Promise<{

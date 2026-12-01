@@ -40,6 +40,7 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
 }) => {
   const headingId = useId();
   const locationId = useId();
+  const cardNameId = useId();
   const fieldsId = useId();
   const [editing, setEditing] = useState(false);
   const showFields = !collapsible || editing;
@@ -229,7 +230,7 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
         <div className="rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
           <p className="font-semibold text-police-navy">{zone || 'Zone unassigned'}</p>
           {(sectorNumber || sectorName) && (
-            <p className="mt-0.5 line-clamp-2">{[sectorNumber, sectorName === 'OTHERS' && customSector ? customSector : sectorName].filter(Boolean).join(' · ')}</p>
+            <p className="mt-0.5 line-clamp-2">{[sectorNumber, customSector ? customSector : sectorName].filter(Boolean).join(' · ')}</p>
           )}
         </div>
       )}
@@ -272,6 +273,27 @@ export const PoliceBandobusthSelector: React.FC<PoliceBandobusthSelectorProps> =
             )}
           </div>
         ))}
+        {currentSectorObj && selectedSectorName !== 'OTHERS' && (
+          <div className="min-w-0 space-y-1 sm:col-span-2">
+            <label htmlFor={cardNameId} className="block text-xs font-semibold text-slate-700">Card sector name (optional)</label>
+            <input
+              id={cardNameId}
+              type="text"
+              value={customInput}
+              disabled={loading}
+              onChange={(event) => {
+                if (saveCustomLocationOnBlur) setCustomInput(event.target.value.toUpperCase());
+                else handleCustomInputChange(event.target.value);
+              }}
+              onBlur={() => {
+                if (saveCustomLocationOnBlur && customInput !== (customSector || '')) handleCustomInputChange(customInput);
+              }}
+              placeholder={`Printed instead of "${currentSectorObj.name}"`}
+              className="operations-input px-3.5 uppercase placeholder:normal-case"
+            />
+            <p className="text-xs text-slate-600">Only changes the sector text on the ID card. Leave empty to print the scheme name.</p>
+          </div>
+        )}
       </div>
     </section>
   );

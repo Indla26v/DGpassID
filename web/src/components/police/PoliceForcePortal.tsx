@@ -156,6 +156,9 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [pickedPrinting, setPickedPrinting] = useState(false);
+  // Card sector name for the ticked officers (null = box closed).
+  const [cardName, setCardName] = useState<string | null>(null);
+  const [cardNameSaving, setCardNameSaving] = useState(false);
   const [addingOfficer, setAddingOfficer] = useState(false);
   const passportPrint = usePassportPrint();
   // Zone / sector logins edit officer details but not the posting (that is done in Duty Points / the Zone Board).
@@ -305,6 +308,28 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
       setActionError(error instanceof Error ? error.message : 'Could not prepare the selected badges.');
     } finally {
       setPickedPrinting(false);
+    }
+  };
+
+  /** Set (or clear, with an empty name) the sector text printed on the ticked officers' ID cards. */
+  const saveCardName = async (name: string) => {
+    setCardNameSaving(true);
+    setActionError('');
+    try {
+      const ids = [...picked];
+      const response = await fetch('/api/police-force/card-sector-name', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, name }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Could not save the card sector name.');
+      setCardName(null);
+      setBatchNotice(`Card sector name ${name.trim() ? `"${name.trim().toUpperCase()}" set` : 'cleared'} for ${result.updated.toLocaleString()} of ${ids.length.toLocaleString()} selected officer${ids.length === 1 ? '' : 's'}.` +
+        (result.updated < ids.length ? ' The others have no sector yet, use a custom "OTHERS" location, or already had it.' : ''));
+      refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not save the card sector name.');
+    } finally {
+      setCardNameSaving(false);
     }
   };
 
@@ -538,12 +563,31 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
               <PillButton size="sm" variant="crimson" disabled={pickedPrinting || deleting} icon={<Printer className="size-3.5" />} onClick={() => void printPicked()}>
                 {pickedPrinting ? 'Preparing…' : `Print selected (${picked.size})`}
               </PillButton>
+              {!readOnly && (
+                <PillButton size="sm" variant="outline" disabled={cardNameSaving} onClick={() => setCardName(cardName === null ? '' : null)}>
+                  Card sector name
+                </PillButton>
+              )}
               {isSp && !readOnly && (
                 <PillButton size="sm" variant="outline" className="!border-rose-300 !text-rose-700 hover:!bg-rose-50" disabled={deleting}
                   icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDeleteIds([...picked])}>Delete selected</PillButton>
               )}
               <PillButton size="sm" variant="ghost" onClick={() => { setPicked(new Set()); setConfirmDeleteIds(null); }}>Clear selection</PillButton>
             </div>
+          )}
+          {cardName !== null && picked.size > 0 && (
+            <form className="flex flex-wrap items-end gap-2 border-b border-sky-200 bg-white px-3 py-2.5 text-xs"
+              onSubmit={event => { event.preventDefault(); if (cardName.trim()) void saveCardName(cardName); }}>
+              <label className="min-w-0 flex-1 space-y-1">
+                <span className="block font-semibold text-slate-700">Sector name printed on the {picked.size.toLocaleString()} selected ID card{picked.size === 1 ? '' : 's'}</span>
+                <input autoFocus value={cardName} maxLength={120} disabled={cardNameSaving} onChange={event => setCardName(event.target.value)}
+                  placeholder="e.g. IISER SUB CONTROL" className="operations-input px-3.5 uppercase placeholder:normal-case" />
+              </label>
+              <PillButton type="submit" size="sm" disabled={cardNameSaving || !cardName.trim()}>{cardNameSaving ? 'Saving…' : 'Save'}</PillButton>
+              <PillButton type="button" size="sm" variant="outline" disabled={cardNameSaving} onClick={() => void saveCardName('')}>Clear (use scheme name)</PillButton>
+              <PillButton type="button" size="sm" variant="ghost" disabled={cardNameSaving} onClick={() => setCardName(null)}>Cancel</PillButton>
+              <p className="basis-full text-slate-600">Only the sector text on the card changes; zone, sector and postings stay the same.</p>
+            </form>
           )}
           {confirmDeleteIds && (
             <div role="alertdialog" aria-label="Confirm deleting officers" className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-900">
