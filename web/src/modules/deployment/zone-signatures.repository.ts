@@ -7,6 +7,7 @@ import { query } from '@/infrastructure/db/pool';
 import type { SignaturePreset } from '@/core/interfaces/config-repository.interface';
 import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { projectSql } from '@/modules/projects/project-context';
+import { toStoredPhoto } from '@/lib/photo-storage';
 
 export interface ZoneSignature {
   signatureUrl: string;
@@ -30,6 +31,9 @@ export async function getOwnSignature(userId: string): Promise<OwnSignature | nu
 /** Saves the login's signature. Without a new image the saved image is kept (only the name and title change). */
 export async function saveOwnSignature(userId: string, signatureUrl: string | null, name: string, title: string,
   preset: SignaturePreset | null): Promise<boolean> {
+  // The signature and its source image go to photo storage (when set up); the table keeps short references.
+  if (signatureUrl) signatureUrl = (await toStoredPhoto(signatureUrl)) as string;
+  if (preset) preset = { ...preset, sourceUrl: (await toStoredPhoto(preset.sourceUrl)) as string };
   const { rowCount } = signatureUrl
     ? await query(
       `INSERT INTO zone_signatures (user_id, signature_url, name, title, preset, updated_at)

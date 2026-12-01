@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
 import { policeZones } from '@/core/domain/police-zones';
@@ -23,7 +24,14 @@ async function handleGET(req: Request) {
 
   try {
     const dashboard = await loadPoliceDashboard({ force: force || undefined, zone: zone || undefined, district: district || undefined });
-    return NextResponse.json(dashboard, { headers: { 'Cache-Control': 'no-store' } });
+    // With an ETag, figures that have not changed since the browser's copy go back as an empty 304.
+    const body = JSON.stringify(dashboard);
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 32)}"`;
+    const headers = { 'Cache-Control': 'private, no-cache', ETag: etag, Vary: 'Cookie' };
+    if (req.headers.get('if-none-match')?.split(',').some(tag => tag.trim() === etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(body, { headers: { ...headers, 'Content-Type': 'application/json' } });
   } catch (error) {
     console.error('Police dashboard error:', error);
     return NextResponse.json({ error: 'Could not load the dashboard.' }, { status: 500 });

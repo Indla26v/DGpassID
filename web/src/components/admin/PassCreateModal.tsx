@@ -1,5 +1,6 @@
 'use client';
 
+import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
 import { useAuth } from '@/auth/AuthProvider';
 import { isOfficeId, managesAccounts, OFFICES } from '@/core/domain/offices';
 import { OfficePicker } from './OfficePicker';
@@ -119,11 +120,9 @@ const PassCreateModalContent: React.FC<PassCreateModalProps> = ({
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setPhotoUrl(event.target?.result as string);
-    };
-    reader.readAsDataURL(file);
+    e.target.value = '';
+    // Shrunk in the browser (JPEG, longest side 600 px) so a phone photo of several MB is not sent to the server.
+    readPolicePersonnelPhoto(file).then(setPhotoUrl).catch(err => setError(err instanceof Error ? err.message : 'Could not read the photo.'));
   };
 
   // Compute values for preview and save

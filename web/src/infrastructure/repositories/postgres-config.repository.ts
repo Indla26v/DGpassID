@@ -3,6 +3,7 @@ import type { SessionUser } from '@/core/domain/entities/user.entity';
 import type { OfficeId } from '@/core/domain/offices';
 import { query, withTransaction } from '../db/pool';
 import { PoolClient } from 'pg';
+import { toStoredPhoto } from '@/lib/photo-storage';
 
 export class PostgresConfigRepository implements IConfigRepository {
   async removeAuthoritySignature(actor: SessionUser): Promise<void> {
@@ -61,6 +62,9 @@ export class PostgresConfigRepository implements IConfigRepository {
     applyToUnprinted = false,
     preset?: SignaturePreset
   ): Promise<number> {
+    // The signature and its source image go to photo storage (when set up); the database keeps short references.
+    if (signatureUrl) signatureUrl = (await toStoredPhoto(signatureUrl)) as string;
+    if (preset) preset = { ...preset, sourceUrl: (await toStoredPhoto(preset.sourceUrl)) as string };
     return withTransaction(async (client) => {
       if (actor.officeId) {
         await client.query(

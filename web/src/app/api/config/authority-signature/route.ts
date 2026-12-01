@@ -4,6 +4,7 @@ import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { canAccessOffice, isOfficeId } from '@/core/domain/offices';
 import { isSignatureImage, isSignaturePreset } from '@/lib/signature-validation';
+import { photoLink, storedImageDataUrl } from '@/lib/photo-storage';
 
 export async function DELETE(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);
@@ -30,8 +31,15 @@ export async function GET(req: Request) {
   }
   const config = await services.configRepository.getAuthoritySignature(officeId, requested === null && auth.user.role === 'ADMIN');
   if (requested === null) {
-    return NextResponse.json(config, { headers: { 'Cache-Control': 'private, no-store' } });
+    // The signature settings page redraws the source on a canvas, so it gets the images themselves.
+    const [signatureUrl, sourceUrl] = await Promise.all([
+      storedImageDataUrl(config.signatureUrl), config.preset ? storedImageDataUrl(config.preset.sourceUrl) : null,
+    ]);
+    const editable = { ...config, signatureUrl, ...(config.preset && sourceUrl ? { preset: { ...config.preset, sourceUrl } } : {}) };
+    return NextResponse.json(editable, { headers: { 'Cache-Control': 'private, no-store' } });
   }
+  // Badge previews only show the signature: a short link (the browser caches the image).
+  config.signatureUrl = (await photoLink(config.signatureUrl)) ?? null;
 
   const body = JSON.stringify(config);
   const etag = `"${createHash('sha256').update(body).digest('hex')}"`;

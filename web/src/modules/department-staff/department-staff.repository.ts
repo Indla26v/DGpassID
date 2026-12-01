@@ -8,7 +8,7 @@ import { query, withTransaction } from '@/infrastructure/db/pool';
 import type { SessionUser } from '@/core/domain/entities/user.entity';
 import { isProjectReadOnly, currentProject } from '@/core/domain/scheme';
 import type { DepartmentStaff, DepartmentStaffAuthority, StaffStatus } from '@/core/domain/department-staff';
-import { deleteStoredPhoto, isStoredPhoto, toStoredPhoto, withPhotoLink, withPhotoLinks } from '@/lib/photo-storage';
+import { deleteStoredPhoto, isStoredPhoto, photoLink, toStoredPhoto, withPhotoLink, withPhotoLinks } from '@/lib/photo-storage';
 import { projectSql, requireProjectId } from '@/modules/projects/project-context';
 
 export interface StaffFilters {
@@ -82,7 +82,8 @@ export async function staffCardAuthority(): Promise<DepartmentStaffAuthority> {
        ORDER BY (config.signature_url IS NOT NULL) DESC, source.priority
        LIMIT 1`).catch(() => ({ rows: [] }));
   const row = res.rows[0];
-  return { authority_signature_url: row?.signature_url ?? null, authority_name: row?.authority_name ?? null, authority_title: row?.authority_title ?? null };
+  // A stored signature is sent as a short link (the card only shows it).
+  return { authority_signature_url: (await photoLink(row?.signature_url ?? null)) ?? null, authority_name: row?.authority_name ?? null, authority_title: row?.authority_title ?? null };
 }
 
 /**

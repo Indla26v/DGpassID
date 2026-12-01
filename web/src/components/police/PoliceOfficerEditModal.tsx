@@ -15,6 +15,7 @@ import { PassDetailsGate } from '../common/PassDetailsGate';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
 import { ASI_HC_RANKS, isArRank, normalizeRank, POLICE_RANKS } from '@/core/domain/ranks';
 import { formatPhotoUrl } from '@/lib/identity-validation';
+import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
 import { ShieldCheck, User, Camera, Upload, AlertCircle, Save, Trash2 } from 'lucide-react';
 
 const rankOptions = POLICE_RANKS.map((rank) => ({
@@ -104,17 +105,12 @@ const PoliceOfficerEditModalContent: React.FC<
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Image must be under 5MB');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoUrl(reader.result as string);
-      setError(null);
-    };
-    reader.readAsDataURL(file);
+    // Shrunk in the browser (JPEG, longest side 600 px, as the file import does) so a phone photo of several MB
+    // is not sent to the server; the card prints the photo about 300 px wide.
+    readPolicePersonnelPhoto(file)
+      .then(photo => { setPhotoUrl(photo); setError(null); })
+      .catch(err => setError(err instanceof Error ? err.message : 'Could not read the photo.'));
+    e.target.value = '';
   };
 
   const handleDutyChange = (updates: {
@@ -160,7 +156,8 @@ const PoliceOfficerEditModalContent: React.FC<
         mobile_number: cleanMob,
         govt_id_type: govtIdType,
         govt_id_number: govtIdNumber.trim(),
-        photo_url: photoUrl || null,
+        // The photo is sent only when it changed (it is the largest part of a save).
+        ...((photoUrl || null) !== (pass.photo_url || null) ? { photo_url: photoUrl || null } : {}),
         ...(postingEditable ? {
           police_zone: policeZone || null,
           police_sector_number: policeSectorNumber || null,

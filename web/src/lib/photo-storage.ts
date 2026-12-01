@@ -1,5 +1,5 @@
 /**
- * Pass photos in Neon Object Storage (S3-compatible).
+ * Pass photos and authority / cardholder signatures in Neon Object Storage (S3-compatible).
  *
  * The database keeps a short reference `neon:<key>`; the browser loads the photo straight from storage through a
  * short-lived signed link, so photo bytes do not pass through the app's server functions. Photos are stored exactly as
@@ -104,16 +104,57 @@ export async function photoLink<T extends string | null | undefined>(value: T): 
   return url;
 }
 
-/** Replaces `photo_url` on each row with a browser-loadable link. */
-export async function withPhotoLinks<T extends { photo_url?: string | null }>(rows: T[]): Promise<T[]> {
-  if (!storage() || !rows.some(row => isStoredPhoto(row.photo_url))) return rows;
-  return Promise.all(rows.map(async row =>
-    isStoredPhoto(row.photo_url) ? { ...row, photo_url: await photoLink(row.photo_url) } : row));
+/** Image fields of a pass record that may hold a `neon:` reference. */
+const IMAGE_FIELDS = ['photo_url', 'authority_signature_url', 'cardholder_signature_url'] as const;
+type ImageRow = { photo_url?: string | null; authority_signature_url?: string | null; cardholder_signature_url?: string | null };
+
+/**
+ * Replaces the stored photo and signatures on each row with browser-loadable links, so responses carry a short link
+ * instead of the image and the browser caches the image itself.
+ */
+export async function withPhotoLinks<T extends ImageRow>(rows: T[]): Promise<T[]> {
+  if (!storage() || !rows.some(row => IMAGE_FIELDS.some(field => isStoredPhoto(row[field])))) return rows;
+  return Promise.all(rows.map(async row => {
+    if (!IMAGE_FIELDS.some(field => isStoredPhoto(row[field]))) return row;
+    const next = { ...row };
+    for (const field of IMAGE_FIELDS) {
+      if (isStoredPhoto(row[field])) (next as ImageRow)[field] = await photoLink(row[field]);
+    }
+    return next;
+  }));
 }
 
-export async function withPhotoLink<T extends { photo_url?: string | null }>(row: T): Promise<T>;
-export async function withPhotoLink<T extends { photo_url?: string | null }>(row: T | null): Promise<T | null>;
-export async function withPhotoLink<T extends { photo_url?: string | null }>(row: T | null): Promise<T | null> {
+/**
+ * The image itself as a `data:` URL, for places that draw it rather than show it: the signature editor (redraws the
+ * source on a canvas) and server-built PDFs. Inline values and links come back unchanged; null when it cannot be read.
+ */
+export async function storedImageDataUrl(value: string | null | undefined): Promise<string | null> {
+  if (!value) return null;
+  const reference = isStoredPhoto(value) ? value : referenceFromLink(value);
+  if (!reference) return value;
+  const config = storage();
+  if (!config) return null;
+  const hit = dataCache.get(reference);
+  if (hit) return hit;
+  try {
+    const object = await config.client.send(new GetObjectCommand({ Bucket: config.bucket, Key: reference.slice(STORED_PHOTO_PREFIX.length) }));
+    const bytes = Buffer.from(await object.Body!.transformToByteArray());
+    const type = object.ContentType || (reference.endsWith('.png') ? 'image/png' : 'image/jpeg');
+    const url = `data:${type};base64,${bytes.toString('base64')}`;
+    if (dataCache.size > 50) dataCache.clear();
+    dataCache.set(reference, url);
+    return url;
+  } catch (error) {
+    console.error('Could not read a stored image', error);
+    return null;
+  }
+}
+// Signatures are few and their files never change (named by content hash), so they can be kept.
+const dataCache = new Map<string, string>();
+
+export async function withPhotoLink<T extends ImageRow>(row: T): Promise<T>;
+export async function withPhotoLink<T extends ImageRow>(row: T | null): Promise<T | null>;
+export async function withPhotoLink<T extends ImageRow>(row: T | null): Promise<T | null> {
   return row ? (await withPhotoLinks([row]))[0] : row;
 }
 

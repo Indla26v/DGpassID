@@ -4,6 +4,7 @@ import { isSignatureImage, isSignaturePreset } from '@/lib/signature-validation'
 import { services } from '@/core/services/service-container';
 import { withProject } from '@/modules/projects/project-context';
 import { getOwnSignature, removeOwnSignature, saveOwnSignature } from '@/modules/deployment/zone-signatures.repository';
+import { storedImageDataUrl } from '@/lib/photo-storage';
 
 /**
  * A zone / sector login's own authority signature, printed on the duty passports and police ID cards of officers in
@@ -13,8 +14,13 @@ async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['BANDOBAST_OFFICER']);
   if (auth.errorResponse) return auth.errorResponse;
   const own = await getOwnSignature(auth.user.id);
+  // The signature page redraws the source on a canvas, so it gets the images themselves.
+  const [signatureUrl, sourceUrl] = await Promise.all([
+    storedImageDataUrl(own?.signatureUrl), own?.preset ? storedImageDataUrl(own.preset.sourceUrl) : null,
+  ]);
+  const preset = own?.preset ? { ...own.preset, ...(sourceUrl ? { sourceUrl } : {}) } : null;
   return NextResponse.json(
-    { signatureUrl: own?.signatureUrl ?? null, name: own?.name ?? '', title: own?.title ?? '', preset: own?.preset ?? null },
+    { signatureUrl, name: own?.name ?? '', title: own?.title ?? '', preset },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 }

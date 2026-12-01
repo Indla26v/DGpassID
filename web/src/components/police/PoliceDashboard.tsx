@@ -1,12 +1,40 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
 import { exportDistrictPersonnel, exportRankPersonnel, exportZoneDeployment } from '@/lib/dashboard-export';
 import { CustomSelect } from '../common/CustomSelect';
 import { policeZones } from '@/core/domain/police-zones';
 import { FORCE_CATEGORIES, FORCE_LABELS, rankSeniority } from '@/core/domain/ranks';
 import type { ColumnCounts, DashboardColumn, MatrixNode, PoliceDashboard as DashboardData } from '@/modules/deployment/dashboard';
+import { useOptionalScheme } from '../projects/SchemeProvider';
+
+/**
+ * Dashboard figures already loaded in this browser tab, per project and filter, so reopening the dashboard or going
+ * back to a filter shows them at once without asking the server. Figures older than FRESH_MS are still shown at once
+ * and refreshed in the background; the Refresh button always loads fresh figures.
+ */
+const FRESH_MS = 30_000;
+const loaded = new Map<string, { data: DashboardData; at: number }>();
+// One request per filter at a time, shared by everyone waiting for it.
+const inflight = new Map<string, Promise<DashboardData>>();
+
+function fetchDashboard(key: string, params: URLSearchParams): Promise<DashboardData> {
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  // 'no-cache' revalidates with the ETag: unchanged figures come back as an empty 304.
+  const request = fetch(`/api/police-force/dashboard?${params}`, { cache: 'no-cache' })
+    .then(async response => {
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Could not load the dashboard.');
+      loaded.set(key, { data: body, at: Date.now() });
+      if (loaded.size > 30) loaded.delete(loaded.keys().next().value!);
+      return body as DashboardData;
+    })
+    .finally(() => inflight.delete(key));
+  inflight.set(key, request);
+  return request;
+}
 
 const COLUMNS: DashboardColumn[] = ['SP', 'Addl. SP', 'DSP', 'CI', 'SI', 'ASI/HC', 'PC', 'WPC', 'HG', 'RI', 'RSI', 'ARSI', 'ARHC', 'ARPC', 'Others'];
 /** AR ranks and Others are shown only when some officer has them. */
@@ -83,27 +111,40 @@ export function PoliceDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  // Fetching in the background while saved figures are shown (only the Refresh icon spins).
+  const [updating, setUpdating] = useState(false);
+  const lastReload = useRef(reload);
+  const projectId = useOptionalScheme()?.project?.id ?? 0;
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [folder, setFolder] = useState<FolderId>('zones');
 
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError('');
     const params = new URLSearchParams();
     if (force) params.set('force', force);
     if (zone) params.set('zone', zone);
     if (district) params.set('district', district);
-    fetch(`/api/police-force/dashboard?${params}`, { signal: controller.signal, cache: 'no-store' })
-      .then(async response => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || 'Could not load the dashboard.');
-        setData(body);
-      })
-      .catch(err => { if (err.name !== 'AbortError') setError(err.message); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [force, zone, district, reload]);
+    const key = `${projectId}|${params}`;
+    const forced = lastReload.current !== reload;
+    lastReload.current = reload;
+    const saved = loaded.get(key);
+    setError('');
+    if (saved) {
+      setData(saved.data);
+      setLoading(false);
+      if (!forced && Date.now() - saved.at < FRESH_MS) return;
+    } else {
+      setLoading(true);
+    }
+    let current = true;
+    setUpdating(true);
+    if (forced) inflight.delete(key);
+    fetchDashboard(key, params)
+      .then(body => { if (current) setData(body); })
+      .catch(err => { if (current) setError(err instanceof Error ? err.message : 'Could not load the dashboard.'); })
+      .finally(() => { if (current) { setLoading(false); setUpdating(false); } });
+    // A finished request still fills the saved figures; only this view stops listening.
+    return () => { current = false; };
+  }, [force, zone, district, reload, projectId]);
 
   const columns = useMemo(() => COLUMNS.filter(column =>
     !OPTIONAL_COLUMNS.includes(column) || data?.matrix.some(zoneNode => (zoneNode.counts[column] ?? 0) > 0)
@@ -144,7 +185,10 @@ export function PoliceDashboard() {
   return (
     <section aria-label="Police Force dashboard" className="operations-enter space-y-4">
       <div className="operations-panel flex flex-wrap items-end gap-2.5 p-3 sm:p-4">
-        <h2 className="mr-auto self-center text-base font-semibold text-police-navy">Police Force dashboard</h2>
+        <h2 className="mr-auto self-center text-base font-semibold text-police-navy">
+          Police Force dashboard
+          {updating && !loading && <span role="status" className="ml-2 text-xs font-normal text-slate-500">Updating…</span>}
+        </h2>
         <div className="w-40 space-y-1">
           <span aria-hidden="true" className="block text-xs font-semibold text-slate-700">Force</span>
           <CustomSelect ariaLabel="Force" value={force} onChange={setForce}
@@ -162,7 +206,7 @@ export function PoliceDashboard() {
         </div>
         <button type="button" onClick={() => setReload(value => value + 1)} aria-label="Refresh dashboard"
           className="inline-flex size-10 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-600 hover:bg-slate-50">
-          <RefreshCw aria-hidden="true" className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw aria-hidden="true" className={`size-4 ${loading || updating ? 'animate-spin' : ''}`} />
         </button>
         <a href={`/api/police-force/scheme?${new URLSearchParams({ ...(force ? { force } : {}), ...(zone ? { zone } : {}), ...(district ? { district } : {}) })}`}
           target="_blank" rel="noopener" title="Zone-wise bandobast scheme with the officers allotted now"

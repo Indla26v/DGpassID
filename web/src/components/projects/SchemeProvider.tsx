@@ -25,7 +25,8 @@ export function SchemeProvider({ children }: { children: React.ReactNode }) {
 
   const reload = useCallback(async () => {
     try {
-      const response = await fetch('/api/projects/current', { cache: 'no-store' });
+      // 'no-cache' revalidates with the ETag: an unchanged scheme comes back as an empty 304.
+      const response = await fetch('/api/projects/current', { cache: 'no-cache' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not load the project.');
       const scheme: SchemeData = data.scheme ?? EMPTY_SCHEME;

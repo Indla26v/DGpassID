@@ -500,6 +500,7 @@ export class PostgresPassRepository implements IPassRepository {
   async create(passData: Record<string, unknown>, actor: SessionUser): Promise<PassEntity> {
     if (passData.pass_type === 'POLICE_FORCE') assertPoliceWritable();
     if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
+    if ('cardholder_signature_url' in passData) passData.cardholder_signature_url = await toStoredPhoto(passData.cardholder_signature_url);
     return withPhotoLink(await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');
       return this.createInTransaction(passData, actor, client);
@@ -734,6 +735,7 @@ export class PostgresPassRepository implements IPassRepository {
 
   async update(id: string, passData: Record<string, unknown>, actor: SessionUser): Promise<PassEntity> {
     if ('photo_url' in passData) passData.photo_url = await toStoredPhoto(passData.photo_url);
+    if ('cardholder_signature_url' in passData) passData.cardholder_signature_url = await toStoredPhoto(passData.cardholder_signature_url);
     let replacedPhoto: string | null = null;
     const result = await withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(6102028)');

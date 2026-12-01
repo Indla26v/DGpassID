@@ -11,6 +11,7 @@ import { listLocalOfficers } from '@/modules/deployment/local-officers.repositor
 import { buildDutyPassportPdf } from '@/lib/duty-passport-pdf';
 import { withProject } from '@/modules/projects/project-context';
 import { listZoneSignatures, zoneSignatureFor } from '@/modules/deployment/zone-signatures.repository';
+import { storedImageDataUrl } from '@/lib/photo-storage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
@@ -67,16 +68,22 @@ async function handleGET(req: Request, { params }: { params: Promise<{ id: strin
       listLocalOfficers(zonesPrinted),
       listZoneSignatures(),
     ]);
+    // The PDF is drawn here, so stored signatures are read back as images (each distinct one once).
+    const spImage = await storedImageDataUrl(authority.signatureUrl);
+    const zoneImages = new Map<string, string | null>();
+    for (const signature of zoneSignatures) {
+      if (!zoneImages.has(signature.signatureUrl)) zoneImages.set(signature.signatureUrl, await storedImageDataUrl(signature.signatureUrl));
+    }
     const signatoryText = instruction.signatory?.trim() || [authority.name || 'Superintendent of Police', ...defaultSignatoryDesignation()].join('\n');
     const spSignature = {
-      imageUrl: authority.signatureUrl?.startsWith('data:image/') ? authority.signatureUrl : null,
+      imageUrl: spImage?.startsWith('data:image/') ? spImage : null,
       lines: signatoryText.split('\n').map(line => line.trim()).filter(Boolean),
     };
     // An officer in an area whose zone / sector login saved a signature is signed by that login.
     const pdf = await buildDutyPassportPdf(instruction, officers, accounts, officer => {
       const zone = zoneSignatureFor(zoneSignatures, officer.police_zone, officer.police_sector_number, officer.police_sector_name);
       return zone
-        ? { imageUrl: zone.signatureUrl, lines: [zone.name, ...zone.title.split('\n')].map(line => line.trim()).filter(Boolean) }
+        ? { imageUrl: zoneImages.get(zone.signatureUrl) ?? null, lines: [zone.name, ...zone.title.split('\n')].map(line => line.trim()).filter(Boolean) }
         : spSignature;
     }, allotments, seniors, locals);
 

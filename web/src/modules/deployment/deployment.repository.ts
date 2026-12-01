@@ -39,6 +39,11 @@ const officerFields = `id, pass_number, full_name, rank, police_id_number, ${pol
   date_of_birth, age_years, force_category, police_station, gender, police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name,
   distribution_status, status, printed_count`;
 
+/** Zone Board / Duty Points / Incharges rows: only what those screens read (smaller responses). */
+export type BoardOfficer = Omit<DeploymentOfficer, 'pass_number' | 'date_of_birth' | 'age_years' | 'police_station' | 'gender' | 'distribution_status'>;
+const boardFields = `id, full_name, rank, police_id_number, ${policeDistrictSql} AS district, mobile_number, force_category,
+  police_zone, police_sector_number, police_sector_name, police_point_code, police_point_name, status, printed_count`;
+
 export async function getAgeCutoffYears(): Promise<number> {
   const res = await query<{ value: string }>("SELECT value FROM conference_configs WHERE key = 'age_cutoff_years'");
   const value = Number(res.rows[0]?.value);
@@ -166,7 +171,7 @@ function scopeCondition(actor: SessionUser, params: unknown[]): string {
 }
 
 /** Officers allotted inside the given zone (and optionally sector) that the actor may manage. */
-export async function listAllottedOfficers(actor: SessionUser, zone: string, sectorNumber?: string): Promise<DeploymentOfficer[]> {
+export async function listAllottedOfficers(actor: SessionUser, zone: string, sectorNumber?: string): Promise<BoardOfficer[]> {
   const params: unknown[] = [zone];
   const where = ["pass_type = 'POLICE_FORCE'", projectSql(), "status <> 'REVOKED'", 'police_zone = $1'];
   if (sectorNumber) {
@@ -174,8 +179,8 @@ export async function listAllottedOfficers(actor: SessionUser, zone: string, sec
     where.push(`police_sector_number = $${params.length}`);
   }
   where.push(scopeCondition(actor, params));
-  const res = await query<DeploymentOfficer>(
-    `SELECT ${officerFields} FROM passes WHERE ${where.join(' AND ')}
+  const res = await query<BoardOfficer>(
+    `SELECT ${boardFields} FROM passes WHERE ${where.join(' AND ')}
       ORDER BY police_sector_number, police_point_code NULLS FIRST, full_name LIMIT 20000`,
     params,
   );
