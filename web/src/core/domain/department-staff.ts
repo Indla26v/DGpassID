@@ -31,6 +31,8 @@ export interface DepartmentStaff {
   mobile_number: string;
   govt_id_number: string;
   photo_url: string | null;
+  /** In Directory lists the photo itself is left out (photo_url null); this says whether one is saved. */
+  has_photo?: boolean;
   police_zone: string | null;
   police_sector_number: string | null;
   police_sector_name: string | null;

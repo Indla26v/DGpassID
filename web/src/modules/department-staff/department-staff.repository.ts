@@ -85,7 +85,11 @@ export async function staffCardAuthority(): Promise<DepartmentStaffAuthority> {
   return { authority_signature_url: row?.signature_url ?? null, authority_name: row?.authority_name ?? null, authority_title: row?.authority_title ?? null };
 }
 
-export async function listStaff(filters: StaffFilters, limit = 50, offset = 0): Promise<{ total: number; rows: DepartmentStaff[] }> {
+/**
+ * Staff matching the filters. Lists leave the photo out (photo_url null, has_photo says whether there is one) so the
+ * Directory does not load an image per row; `withPhotos` is for ID cards, which print the photo.
+ */
+export async function listStaff(filters: StaffFilters, limit = 50, offset = 0, withPhotos = false): Promise<{ total: number; rows: DepartmentStaff[] }> {
   const params: unknown[] = [];
   const clause = where(filters, params);
   const count = await query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM department_staff WHERE ${clause}`, params);
@@ -96,12 +100,14 @@ export async function listStaff(filters: StaffFilters, limit = 50, offset = 0): 
       LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
-  return { total: Number(count.rows[0]?.n ?? 0), rows: await withPhotoLinks(res.rows) };
+  const total = Number(count.rows[0]?.n ?? 0);
+  if (withPhotos) return { total, rows: await withPhotoLinks(res.rows) };
+  return { total, rows: res.rows.map(row => ({ ...row, photo_url: null, has_photo: Boolean(row.photo_url?.trim()) })) };
 }
 
 /** Records with the issuing authority, ready for ID cards (at most 500). */
 export async function staffForCards(ids: string[]): Promise<DepartmentStaff[]> {
-  const { rows } = await listStaff({ ids }, 500);
+  const { rows } = await listStaff({ ids }, 500, 0, true);
   const sign = await staffCardAuthority();
   return rows.map(row => ({ ...row, ...sign }));
 }
@@ -142,7 +148,8 @@ async function audit(client: PoolClient, actor: SessionUser, action: string, row
 type SaveOutcome = { isNew: boolean; id: string } | { error: string };
 
 /**
- * Creates staff, or updates the same person when found: Aadhaar first, then name + mobile.
+ * Creates staff, or updates the same person when found: Aadhaar first, then name + mobile, then (with neither)
+ * name + department.
  * Blank fields in a row keep the stored value; the posting changes only when the row carries one.
  */
 export async function saveStaff(items: StaffInput[], actor: SessionUser): Promise<SaveOutcome[]> {
@@ -174,6 +181,24 @@ export async function saveStaff(items: StaffInput[], actor: SessionUser): Promis
           [projectId, mobile, name])).rows;
         if (found.length > 1) { results.push({ error: 'This name and mobile match more than one staff member.' }); continue; }
         existing = found[0];
+      }
+      // No Aadhaar and no mobile (e.g. senior officers listed by name only): the same name in the same department is
+      // the same person, so a re-import updates them instead of adding them again. The designation settles a tie.
+      if (!existing && !aadhaar && !mobile) {
+        const found = (await client.query<DepartmentStaff>(
+          `SELECT * FROM department_staff WHERE project_id = $1 AND LOWER(department) = LOWER($2)
+             AND REGEXP_REPLACE(UPPER(full_name), '[^A-Z0-9]', '', 'g') = REGEXP_REPLACE($3, '[^A-Z0-9]', '', 'g')
+           ORDER BY pass_number LIMIT 20`,
+          [projectId, item.department, name])).rows;
+        const designation = (item.designation ?? '').trim().toLowerCase();
+        const same = found.length > 1 && designation
+          ? found.filter(row => (row.designation ?? '').trim().toLowerCase() === designation)
+          : found;
+        if (same.length > 1) {
+          results.push({ error: 'This name matches more than one staff member of this department. Add the mobile or Aadhaar number.' });
+          continue;
+        }
+        existing = same[0];
       }
       if (existing && aadhaar && existing.govt_id_number && existing.govt_id_number !== aadhaar) {
         results.push({ error: 'The Aadhaar number does not match the staff member with this name and mobile.' });

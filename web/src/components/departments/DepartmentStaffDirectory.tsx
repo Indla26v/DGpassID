@@ -1,19 +1,19 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ListPlus, MapPin, Pencil, Plus, Printer, Search, Trash2, User } from 'lucide-react';
+import { ListPlus, MapPin, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { CustomSelect } from '../common/CustomSelect';
 import { PillButton } from '../common/PillButton';
 import { CollectionPagination } from '../common/CollectionFeedback';
 import { useDebouncedValue } from '../common/usePassCollection';
 import { STAFF_STATUS_LABELS, type DepartmentStaff } from '@/core/domain/department-staff';
 import { resolveDutyPosting } from '@/core/domain/police-zones';
-import { formatPhotoUrl } from '@/lib/identity-validation';
 import { DepartmentStaffForm } from './DepartmentStaffForm';
 import { DepartmentCardPrint } from './DepartmentCardPrint';
 import { DutyPointPicker } from './PostingPicker';
 import { ManageDepartmentsDialog } from './ManageDepartmentsDialog';
 import { useDepartments } from './useDepartments';
+import { ActionsMenu } from '../common/ActionsMenu';
 
 const PAGE_SIZE = 50;
 
@@ -34,11 +34,30 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
   const [reload, setReload] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<DepartmentStaff | null | 'new'>(null);
+  // Row whose full record (with its photo) is being loaded for Edit.
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  /** Edit loads the full record first: the list leaves photos out, and saving must not clear one. */
+  const openEdit = async (row: DepartmentStaff) => {
+    setOpeningId(row.id);
+    setError('');
+    try {
+      const response = await fetch(`/api/department-staff/${row.id}`, { cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not open this staff member.');
+      setEditing(data as DepartmentStaff);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open this staff member.');
+    } finally {
+      setOpeningId(null);
+    }
+  };
   const [printing, setPrinting] = useState<{ ids?: string[]; filters?: Record<string, string> } | null>(null);
   // Duty point being allotted to the ticked staff (null = panel closed, '' = clear their point).
   const [allotPoint, setAllotPoint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // One staff member whose own delete button was pressed (confirmed on their row).
+  const [deleteOne, setDeleteOne] = useState<DepartmentStaff | null>(null);
   const debounced = useDebouncedValue(search);
 
   const filters = useMemo(() => Object.fromEntries(Object.entries({
@@ -88,17 +107,18 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
     }
   };
 
-  const remove = async () => {
+  const remove = async (only?: DepartmentStaff) => {
     setBusy(true);
     try {
       const response = await fetch('/api/department-staff/delete', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: only ? [only.id] : ids }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not delete.');
       setConfirmDelete(false);
-      setPicked(new Set());
-      changed(`${data.deleted} staff deleted.`);
+      setDeleteOne(null);
+      setPicked(current => { const next = new Set(current); (only ? [only.id] : ids).forEach(id => next.delete(id)); return next; });
+      changed(only ? `${only.full_name} (${only.pass_number}) deleted.` : `${data.deleted} staff deleted.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete.');
     } finally {
@@ -188,21 +208,16 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
             {rows.map(row => {
               const place = resolveDutyPosting(row.police_zone, row.police_sector_number, row.police_sector_name);
               return (
-                <tr key={row.id} className={picked.has(row.id) ? 'bg-sky-50/60' : 'hover:bg-slate-50'}>
+                <React.Fragment key={row.id}>
+                <tr className={picked.has(row.id) ? 'bg-sky-50/60' : 'hover:bg-slate-50'}>
                   <td className="px-3 py-2 align-top">
                     <input type="checkbox" aria-label={`Select ${row.full_name}`} className="size-4 accent-police-crimson" checked={picked.has(row.id)}
                       onChange={e => { const on = e.target.checked; setPicked(current => { const next = new Set(current); if (on) next.add(row.id); else next.delete(row.id); return next; }); }} />
                   </td>
                   <th scope="row" className="px-2 py-2 align-top font-normal">
-                    <span className="flex items-center gap-2.5">
-                      <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-200">
-                        {row.photo_url ? <img src={formatPhotoUrl(row.photo_url)} alt="" className="size-full object-cover" /> : <User aria-hidden="true" className="size-4 text-slate-500" />}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block font-semibold text-slate-900">{row.full_name}</span>
-                        <span className="block text-xs text-slate-600">{[row.designation, row.mobile_number].filter(Boolean).join(' · ') || '—'}</span>
-                      </span>
-                    </span>
+                    {/* No photo in the list (it is not loaded here); Edit and the ID card show it. */}
+                    <span className="block font-semibold text-slate-900">{row.full_name}</span>
+                    <span className="block text-xs text-slate-600">{[row.designation, row.mobile_number].filter(Boolean).join(' · ') || '—'}</span>
                   </th>
                   <td className="px-2 py-2 align-top text-xs text-slate-800">{row.department}</td>
                   <td className="px-2 py-2 align-top text-xs">
@@ -218,16 +233,31 @@ export function DepartmentStaffDirectory({ readOnly, onChanged }: { readOnly: bo
                     <span className={row.status === 'READY_TO_PRINT' ? 'text-slate-600' : 'font-semibold text-emerald-800'}>{STAFF_STATUS_LABELS[row.status]}</span>
                   </td>
                   <td className="px-3 py-2 text-right align-top">
-                    <span className="inline-flex gap-1">
-                      <button type="button" aria-label={`Print ID card for ${row.full_name}`} title="Print ID card" onClick={() => setPrinting({ ids: [row.id] })}
-                        className="grid size-8 place-items-center rounded-full text-slate-600 hover:bg-slate-100 hover:text-police-crimson"><Printer className="size-4" /></button>
-                      {!readOnly && (
-                        <button type="button" aria-label={`Edit ${row.full_name}`} title="Edit" onClick={() => setEditing(row)}
-                          className="grid size-8 place-items-center rounded-full text-slate-600 hover:bg-slate-100 hover:text-police-navy"><Pencil className="size-4" /></button>
-                      )}
-                    </span>
+                    {/* Print, Edit and Delete in one menu. */}
+                    <ActionsMenu text="Actions" label={`Actions for ${row.full_name}`} disabled={openingId === row.id} items={[
+                      { label: 'Print ID card', icon: <Printer aria-hidden="true" className="size-4 text-police-crimson" />, onSelect: () => setPrinting({ ids: [row.id] }) },
+                      ...(readOnly ? [] : [
+                        { label: 'Edit staff', icon: <Pencil aria-hidden="true" className="size-4 text-blue-600" />, onSelect: () => void openEdit(row) },
+                        { label: 'Delete staff', icon: <Trash2 aria-hidden="true" className="size-4" />, danger: true, onSelect: () => setDeleteOne(row) },
+                      ]),
+                    ]} />
                   </td>
                 </tr>
+                {deleteOne?.id === row.id && (
+                  <tr className="bg-rose-50">
+                    <td colSpan={6} className="px-3 py-2">
+                      <div role="alertdialog" aria-label={`Confirm deleting ${row.full_name}`} className="flex flex-wrap items-center justify-between gap-2 text-sm text-rose-900">
+                        <span>Permanently delete <b>{row.full_name}</b> ({row.pass_number})? This cannot be undone.</span>
+                        <span className="flex gap-2">
+                          <PillButton type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDeleteOne(null)}>Cancel</PillButton>
+                          <PillButton type="button" size="sm" variant="danger" disabled={busy} icon={<Trash2 className="size-3.5" />}
+                            onClick={() => void remove(row)}>{busy ? 'Deleting…' : 'Delete'}</PillButton>
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               );
             })}
             {!rows.length && !loading && (

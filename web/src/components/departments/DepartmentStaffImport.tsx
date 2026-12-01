@@ -7,11 +7,12 @@ import { useDepartments } from './useDepartments';
 import { parseDepartmentStaff, type DepartmentStaffRow, type StaffFileFacts } from '@/lib/department-staff-import';
 import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
 import { DutyPointPicker } from './PostingPicker';
+import { DepartmentImportHistory } from './DepartmentImportHistory';
 import { findDutyPoint } from '@/core/domain/police-zones';
 import { pointLabel } from '@/core/domain/department-staff';
 
 const BATCH = 100;
-type Result = { created: number; updated: number; problems: { row: number; name: string; text: string; error: boolean }[] };
+type Result = { created: number; updated: number; problems: { row: number; name: string; text: string; error: boolean; record?: Record<string, unknown> }[] };
 const hasPhoto = (row: DepartmentStaffRow) => Boolean(row.photoReference || (row.embeddedPhoto && 'bytes' in row.embeddedPhoto));
 
 /**
@@ -29,6 +30,8 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number; stage: string } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  // Bumped after each import so the history below reloads.
+  const [historyRevision, setHistoryRevision] = useState(0);
 
   const choose = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -89,8 +92,10 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
         updated += data.updated;
         const note = (list: string[] | undefined, isError: boolean) => (list ?? []).forEach(text => {
           const match = /^Row (\d+):\s*(.*)$/s.exec(text);
-          const row = match ? batch[Number(match[1]) - 1] : undefined;
-          problems.push({ row: row?.sourceRow ?? 0, name: row?.record.full_name ?? '', text: match?.[2] ?? text, error: isError });
+          const index = match ? Number(match[1]) - 1 : -1;
+          const row = index >= 0 ? batch[index] : undefined;
+          problems.push({ row: row?.sourceRow ?? 0, name: row?.record.full_name ?? '', text: match?.[2] ?? text, error: isError,
+            ...(isError && index >= 0 ? { record: records[index] as Record<string, unknown> } : {}) });
         });
         note(data.errors, true);
         note(data.warnings, false);
@@ -105,6 +110,40 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
       if (created || updated) setResult({ created, updated, problems });
     } finally {
       setProgress(null);
+      if (created || updated || problems.length) void saveHistory(rows.length, created, updated, problems);
+    }
+  };
+
+  /** Records the import in the history (file, counts, rows to check, rows not imported with their details). */
+  const saveHistory = async (detected: number, created: number, updated: number, problems: Result['problems']) => {
+    const byRow = (list: Result['problems']) => {
+      const rowsByNumber = new Map<number, { row: number; name: string; issue: string; record?: Record<string, unknown> }>();
+      for (const item of list) {
+        const current = rowsByNumber.get(item.row);
+        if (current) current.issue = `${current.issue} · ${item.text}`.slice(0, 300);
+        else rowsByNumber.set(item.row, { row: item.row || 1, name: item.name, issue: item.text.slice(0, 300), record: item.record });
+      }
+      return [...rowsByNumber.values()];
+    };
+    const pending = byRow(problems.filter(item => item.error));
+    const failedRows = new Set(pending.map(item => item.row));
+    const flagged = byRow(problems.filter(item => !item.error && !failedRows.has(item.row))).map(({ record: _record, ...rest }) => rest);
+    const text = (value: unknown) => (value === undefined || value === null ? undefined : String(value).slice(0, 255));
+    try {
+      await fetch('/api/department-staff/import-history', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: fileName, detected, created, updated, notImported: pending.length, flagged,
+          pending: pending.map(item => ({
+            row: item.row, name: item.name, issue: item.issue,
+            record: Object.fromEntries(Object.entries(item.record ?? {}).filter(([key]) => key !== 'photo_url').map(([key, value]) => [key, text(value)])),
+          })),
+        }),
+      });
+    } catch {
+      // The import itself is saved; only its history line is missing.
+    } finally {
+      setHistoryRevision(value => value + 1);
     }
   };
 
@@ -222,6 +261,10 @@ export function DepartmentStaffImport({ onImported }: { onImported: () => void }
           )}
         </div>
       )}
+      <section aria-labelledby="dept-import-history-title" className="space-y-2 border-t border-slate-100 pt-4">
+        <h4 id="dept-import-history-title" className="text-sm font-bold text-[#0B2545]">Import history and review</h4>
+        <DepartmentImportHistory revision={historyRevision} />
+      </section>
     </section>
   );
 }
