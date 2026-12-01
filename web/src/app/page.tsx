@@ -9,6 +9,7 @@ import { DashboardPortal } from '@/components/dashboard/DashboardPortal';
 import { CampusAgenciesPortal } from '@/components/admin/CampusAgenciesPortal';
 import { AdministrationPortal } from '@/components/admin/AdministrationPortal';
 import { PoliceForcePortal } from '@/components/police/PoliceForcePortal';
+import { DepartmentStaffPortal } from '@/components/departments/DepartmentStaffPortal';
 import { PrintTeamPortal } from '@/components/print/PrintTeamPortal';
 import { ZoneOfficerPortal } from '@/components/deployment/ZoneOfficerPortal';
 import { isSubdivisionUser } from '@/core/domain/offices';
@@ -29,7 +30,7 @@ function MainWorkspace() {
   // Guard against unauthorized portal access for sub-divisions (only dashboard and police are excluded)
   const effectivePortal: ActivePortal =
     user.role === 'POLICE_PRINT' ? 'police' : user.role === 'BANDOBAST_OFFICER' ? 'deployment'
-      : isSubdiv && (activePortal === 'dashboard' || activePortal === 'police' || activePortal === 'deployment')
+      : isSubdiv && (activePortal === 'dashboard' || activePortal === 'police' || activePortal === 'departments' || activePortal === 'deployment')
       ? 'admin'
       : activePortal;
 
@@ -42,7 +43,7 @@ function MainWorkspace() {
       />
 
       <div className="flex min-w-0 flex-1">
-      {((effectivePortal === 'police' && !isSubdiv) || (effectivePortal === 'deployment' && user.role === 'BANDOBAST_OFFICER') || (user.role === 'ADMIN' && (effectivePortal === 'admin' || effectivePortal === 'administration'))) && (
+      {(((effectivePortal === 'police' || effectivePortal === 'departments') && !isSubdiv) || (effectivePortal === 'deployment' && user.role === 'BANDOBAST_OFFICER') || (user.role === 'ADMIN' && (effectivePortal === 'admin' || effectivePortal === 'administration'))) && (
         <aside id="section-sidebar" aria-label="Section menu" className="no-print hidden shrink-0 border-r border-[#071a33] bg-police-navy lg:block" />
       )}
       <main id="workspace" className="no-print workspace-width min-w-0 flex-1 py-4 sm:py-5">
@@ -51,6 +52,7 @@ function MainWorkspace() {
         )}
         {effectivePortal === 'admin' && user.role === 'ADMIN' && <CampusAgenciesPortal />}
         {effectivePortal === 'police' && !isSubdiv && <PoliceForcePortal />}
+        {effectivePortal === 'departments' && user.role === 'ADMIN' && !isSubdiv && <DepartmentStaffPortal />}
         {effectivePortal === 'deployment' && user.role === 'BANDOBAST_OFFICER' && <ZoneOfficerPortal />}
         {effectivePortal === 'print' && <PrintTeamPortal passType="CAMPUS" />}
         {effectivePortal === 'administration' && user.role === 'ADMIN' && <AdministrationPortal />}

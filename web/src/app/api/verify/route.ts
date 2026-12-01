@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { getPassValidFrom, PASS_VALID_TO, toConferenceDate } from '@/core/domain/pass-validity';
+import { findStaffByToken } from '@/modules/department-staff/department-staff.repository';
 
 export async function POST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);
@@ -24,6 +25,20 @@ export async function POST(req: Request) {
 
     const pass = await services.passRepository.findByVerificationToken(token, auth.user);
     if (!pass) {
+      // Department staff ID cards (Departments tab): valid unless revoked; they carry no campus gate zones.
+      const staff = await findStaffByToken(token);
+      if (staff) {
+        const gate = (body.gateId || '').toString().trim();
+        const status = staff.status === 'REVOKED' ? 'REVOKED' : gate ? 'ZONE_RESTRICTED' : 'VALID';
+        await services.auditRepository.createLog({
+          action: status === 'VALID' ? 'GATE_VERIFIED_ALLOW' : 'GATE_VERIFIED_DENY', performed_by: auth.user.email, user_role: 'ADMIN',
+          pass_number: staff.pass_number, details: `Department staff ${staff.full_name}, gate ${gate || 'ALL'}: ${status}.`,
+        });
+        return NextResponse.json({
+          isValid: status === 'VALID', status, message: status === 'VALID' ? 'Access authorized.' : 'Access denied.',
+          staff, gateMatch: status === 'VALID',
+        });
+      }
       return NextResponse.json({
         isValid: false,
         status: 'NOT_FOUND',

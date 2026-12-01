@@ -13,6 +13,8 @@ interface PrintablePoliceDutyCardProps {
   scale?: number;
   className?: string;
   hideShadow?: boolean;
+  /** Department staff (Departments tab): shown as Dept and Designation in place of Rank and Number. */
+  staff?: { department: string; designation: string };
 }
 
 const logoClass = '!rounded-none !border-0 !bg-transparent !p-0 !shadow-none';
@@ -22,12 +24,13 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
   scale = 1,
   className = '',
   hideShadow = false,
+  staff,
 }) => {
   const [qr, setQr] = useState<{ payload: string; url: string } | null>(null);
   const [failedPhoto, setFailedPhoto] = useState('');
   const photo = pass.photo_url ? formatPhotoUrl(pass.photo_url) : '';
   const fullName = pass.full_name || '—';
-  const rank = displayRank(pass.rank || pass.designation_or_trade) || '—';
+  const rank = (staff ? staff.designation : displayRank(pass.rank || pass.designation_or_trade)) || '—';
   // police_sector_name holds the sub-sector when one is assigned; show the sector and sub-sector separately.
   const posting = resolveDutyPosting(pass.police_zone, pass.police_sector_number, pass.police_sector_name);
   const subSector = posting.subSector ? posting.subSector.toUpperCase() : '';
@@ -98,8 +101,13 @@ export const PrintablePoliceDutyCard: React.FC<PrintablePoliceDutyCardProps> = (
         </div>
         <dl className="flex min-w-0 flex-col justify-center gap-2 px-2 py-1.5 text-[11px] font-semibold uppercase leading-tight">
           <div className="line-clamp-2 break-words"><dt className="inline">Name: </dt><dd className="inline text-[14px] font-black">{fullName}</dd></div>
-          <div className="line-clamp-2 break-words"><dt className="inline">Rank: </dt><dd className="inline">{rank}</dd></div>
-          <div className="break-words"><dt className="inline">Number: </dt><dd className="inline">{pass.police_id_number || '—'}</dd></div>
+          {staff ? (<>
+            <div className="line-clamp-2 break-words"><dt className="inline">Dept: </dt><dd className="inline">{staff.department || '—'}</dd></div>
+            <div className="line-clamp-2 break-words"><dt className="inline">Designation: </dt><dd className="inline">{rank}</dd></div>
+          </>) : (<>
+            <div className="line-clamp-2 break-words"><dt className="inline">Rank: </dt><dd className="inline">{rank}</dd></div>
+            <div className="break-words"><dt className="inline">Number: </dt><dd className="inline">{pass.police_id_number || '—'}</dd></div>
+          </>)}
           <div className="break-words"><dt className="inline">{pass.govt_id_type || 'Aadhaar'}: </dt><dd className="inline tabular-nums">{pass.govt_id_number || '—'}</dd></div>
           <div className="break-words"><dt className="inline">Mobile number: </dt><dd className="inline tabular-nums">{pass.mobile_number || '—'}</dd></div>
         </dl>
