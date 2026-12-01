@@ -57,7 +57,7 @@ function where(filters: StaffFilters, params: unknown[]): string {
   const clauses = [projectSql()];
   const add = (clause: string, value: unknown) => { params.push(value); clauses.push(clause.replaceAll('?', `$${params.length}`)); };
   if (filters.ids?.length) add('id = ANY(?::uuid[])', filters.ids);
-  if (filters.department) add('department = ?', filters.department);
+  if (filters.department) add('LOWER(department) = LOWER(?)', filters.department);
   if (filters.zone) add('police_zone = ?', filters.zone);
   if (filters.sector) add('police_sector_number = ?', filters.sector);
   if (filters.point) add('police_point_code = ?', filters.point);
