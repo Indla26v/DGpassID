@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { StationInput } from './StationInput';
 import { usePoliceStations } from './usePoliceStations';
 import { canonicalStation } from '@/core/domain/police-stations';
@@ -9,6 +9,7 @@ import { useDialog } from '../common/useDialog';
 import { PillButton } from '../common/PillButton';
 import { CustomSelect } from '../common/CustomSelect';
 import { CameraCaptureModal } from '../common/CameraCaptureModal';
+import { PrintablePoliceDutyCard } from '../badges/PrintablePoliceDutyCard';
 import { PoliceBandobusthSelector } from '../common/PoliceBandobusthSelector';
 import { PassDetailsGate } from '../common/PassDetailsGate';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
@@ -236,6 +237,24 @@ const PoliceOfficerEditModalContent: React.FC<
   };
 
   const formattedPhoto = photoUrl ? formatPhotoUrl(photoUrl) : '';
+
+  // Live ID card preview: the saved record with what is typed in the form so far.
+  const previewPass = useMemo(() => ({
+    ...pass,
+    full_name: fullName.trim() || 'FULL NAME',
+    rank: rank.trim(),
+    designation_or_trade: rank.trim(),
+    police_id_number: policeIdNumber.trim(),
+    mobile_number: mobileNumber.replace(/\D/g, ''),
+    govt_id_number: govtIdNumber.trim(),
+    photo_url: photoUrl || null,
+    police_zone: postingEditable ? policeZone || null : pass.police_zone,
+    police_sector_number: postingEditable ? policeSectorNumber || null : pass.police_sector_number,
+    police_sector_name: postingEditable ? policeSectorName || null : pass.police_sector_name,
+    police_custom_sector: postingEditable ? policeCustomSector || null : pass.police_custom_sector,
+    security_component: postingEditable ? securityComponent || null : pass.security_component,
+  }) as PassEntity, [pass, fullName, rank, policeIdNumber, mobileNumber, govtIdNumber, photoUrl, postingEditable, policeZone,
+    policeSectorNumber, policeSectorName, policeCustomSector, securityComponent]);
 
   const modalContent = (
     <div
@@ -491,6 +510,15 @@ const PoliceOfficerEditModalContent: React.FC<
                 loading={loading}
               />
               )}
+
+              {/* Live ID card preview (80 × 120 mm card shown at 80%). */}
+              <section aria-label="ID card preview" className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">ID card preview</p>
+                <p className="text-[11px] text-slate-500">Updates as you type.{isNew ? ' The QR code is added when the record is saved.' : ''}</p>
+                <div aria-hidden="true" className="mt-3 flex h-[384px] justify-center overflow-hidden">
+                  <PrintablePoliceDutyCard pass={previewPass} scale={0.8} hideShadow className="shrink-0 shadow-md" />
+                </div>
+              </section>
             </div>
           </div>
 
