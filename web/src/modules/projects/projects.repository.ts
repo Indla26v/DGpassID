@@ -2,10 +2,12 @@
  * Projects (one per bandobast event) and their schemes.
  */
 import type { PoolClient } from 'pg';
-import { query } from '@/infrastructure/db/pool';
+import { query, withTransaction } from '@/infrastructure/db/pool';
 import {
   requirementKey, type DutyPoint, type PoliceZoneItem, type ProjectInfo, type ProjectStatus, type RankRequirement, type SchemeData,
 } from '@/core/domain/scheme';
+
+export class ProjectError extends Error {}
 
 interface ProjectRow {
   id: number; name: string; short_name: string | null; venue: string | null; valid_from: string | null; valid_to: string | null;
@@ -106,6 +108,112 @@ export async function loadSchemeData(row: ProjectRow): Promise<SchemeData> {
 export async function bumpSchemeVersion(projectId: number, client?: PoolClient): Promise<void> {
   await query('UPDATE projects SET scheme_version = scheme_version + 1, updated_at = NOW() WHERE id = $1', [projectId], client);
   schemeCache.delete(projectId);
+}
+
+/* ------------------------------------------------------------------ */
+/* Listing and editing projects                                        */
+/* ------------------------------------------------------------------ */
+
+export interface ProjectSummary extends ProjectInfo {
+  createdAt: string;
+  completedAt: string | null;
+  zones: number;
+  totalAllocation: number;
+  dutyPoints: number;
+  officers: number;
+  allotted: number;
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const res = await query<ProjectRow & { zones: number; total_allocation: number; duty_points: number; officers: number; allotted: number }>(
+    `SELECT ${PROJECT_COLUMNS.split(',').map(col => `p.${col.trim()}`).join(', ')},
+            (SELECT COUNT(*)::int FROM project_zones z WHERE z.project_id = p.id) AS zones,
+            (SELECT COALESCE(SUM(total_allocation), 0)::int FROM project_zones z WHERE z.project_id = p.id) AS total_allocation,
+            (SELECT COUNT(*)::int FROM project_duty_points d WHERE d.project_id = p.id) AS duty_points,
+            (SELECT COUNT(*)::int FROM passes x WHERE x.project_id = p.id AND x.pass_type = 'POLICE_FORCE' AND x.status <> 'REVOKED') AS officers,
+            (SELECT COUNT(*)::int FROM passes x WHERE x.project_id = p.id AND x.pass_type = 'POLICE_FORCE' AND x.status <> 'REVOKED'
+                AND COALESCE(x.police_zone, '') <> '') AS allotted
+       FROM projects p
+      ORDER BY (p.status = 'ONGOING') DESC, p.created_at DESC, p.id DESC`);
+  return res.rows.map(row => ({
+    ...toProjectInfo(row),
+    createdAt: new Date(row.created_at).toISOString(),
+    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+    zones: row.zones, totalAllocation: row.total_allocation, dutyPoints: row.duty_points, officers: row.officers, allotted: row.allotted,
+  }));
+}
+
+export interface ProjectDetailsInput {
+  name: string;
+  shortName: string | null;
+  venue: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  signatoryDesignation: string | null;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Validates the project form; returns the cleaned values or throws ProjectError. */
+export function cleanProjectDetails(body: Record<string, unknown>): ProjectDetailsInput {
+  const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+  const name = text(body.name, 200);
+  if (name.length < 3) throw new ProjectError('Enter the project name (at least 3 characters).');
+  const date = (value: unknown, label: string) => {
+    const v = text(value, 10);
+    if (!v) return null;
+    if (!DATE.test(v) || !Number.isFinite(new Date(`${v}T00:00:00Z`).getTime())) throw new ProjectError(`${label} is not a valid date.`);
+    return v;
+  };
+  const validFrom = date(body.validFrom, 'Valid from');
+  const validTo = date(body.validTo, 'Valid to');
+  if (validFrom && validTo && validTo < validFrom) throw new ProjectError('Valid to must be on or after valid from.');
+  return {
+    name, shortName: text(body.shortName, 80) || null, venue: text(body.venue, 200) || null, validFrom, validTo,
+    signatoryDesignation: text(body.signatoryDesignation, 200) || null,
+  };
+}
+
+export async function createProject(input: ProjectDetailsInput, actorEmail: string): Promise<ProjectInfo> {
+  const res = await query<ProjectRow>(
+    `INSERT INTO projects (name, short_name, venue, valid_from, valid_to, signatory_designation, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${PROJECT_COLUMNS}`,
+    [input.name, input.shortName, input.venue, input.validFrom, input.validTo, input.signatoryDesignation, actorEmail]);
+  await audit('PROJECT_CREATED', actorEmail, res.rows[0].id, `Project "${input.name}" created.`);
+  return toProjectInfo(res.rows[0]);
+}
+
+export async function updateProject(id: number, input: ProjectDetailsInput, actorEmail: string): Promise<ProjectInfo> {
+  const res = await query<ProjectRow>(
+    `UPDATE projects SET name = $2, short_name = $3, venue = $4, valid_from = $5, valid_to = $6, signatory_designation = $7,
+            updated_at = NOW(), scheme_version = scheme_version + 1
+      WHERE id = $1 RETURNING ${PROJECT_COLUMNS}`,
+    [id, input.name, input.shortName, input.venue, input.validFrom, input.validTo, input.signatoryDesignation]);
+  if (!res.rows[0]) throw new ProjectError('Project not found.');
+  schemeCache.delete(id);
+  await audit('PROJECT_UPDATED', actorEmail, id, `Project "${input.name}" details changed.`);
+  return toProjectInfo(res.rows[0]);
+}
+
+/** Completed projects become read-only and their zone / sector logins stop working; reopening undoes both. */
+export async function setProjectStatus(id: number, status: ProjectStatus, actorEmail: string): Promise<ProjectInfo> {
+  return withTransaction(async client => {
+    const res = await client.query<ProjectRow>(
+      `UPDATE projects SET status = $2, completed_at = CASE WHEN $2 = 'COMPLETED' THEN NOW() ELSE NULL END,
+              updated_at = NOW(), scheme_version = scheme_version + 1
+        WHERE id = $1 RETURNING ${PROJECT_COLUMNS}`, [id, status]);
+    if (!res.rows[0]) throw new ProjectError('Project not found.');
+    if (status === 'COMPLETED') {
+      // Sign out the project's zone / sector / print logins now; findSessionUser refuses them from here on.
+      await client.query(
+        `DELETE FROM app_sessions WHERE user_id IN (SELECT id FROM app_users WHERE project_id = $1
+           AND role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER'))`, [id]);
+    }
+    schemeCache.delete(id);
+    await audit(status === 'COMPLETED' ? 'PROJECT_COMPLETED' : 'PROJECT_REOPENED', actorEmail, id,
+      `Project "${res.rows[0].name}" ${status === 'COMPLETED' ? 'marked completed' : 'reopened'}.`, client);
+    return toProjectInfo(res.rows[0]);
+  });
 }
 
 export async function audit(action: string, actorEmail: string, projectId: number, details: string, client?: PoolClient) {
