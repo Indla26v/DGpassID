@@ -3,7 +3,7 @@
 import { OperationsHeader } from '../common/OperationsHeader';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { DailyActivityChart, fillSlots, type DayCount } from './DailyActivityChart';
+import { fillSlots, type DayCount } from './daily-activity';
 import { PillButton } from '../common/PillButton';
 import { policeZones } from '@/core/domain/police-zones';
 import {
@@ -209,8 +209,8 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
 
       <section aria-labelledby="dashboard-daily" className="space-y-2">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <h3 id="dashboard-daily" className="text-base font-semibold text-[#0B2545]">Registered vs printed, per day</h3>
-          <div role="group" aria-label="Dates shown in the charts" className="flex flex-wrap items-end gap-2 text-xs">
+          <h3 id="dashboard-daily" className="text-base font-semibold text-[#0B2545]">Registered vs printed</h3>
+          <div role="group" aria-label="Dates shown" className="flex flex-wrap items-end gap-2 text-xs">
             <div className="flex gap-1">
               {presets.map(preset => {
                 const on = range.from === preset.from && !range.to;
@@ -230,15 +230,92 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
             </label>
           </div>
         </div>
-        <div className="grid gap-3 lg:grid-cols-2">
-          <DailyActivityChart title={dailyCharts?.departments ? 'Combined (police, other departments, campus)' : 'Combined (police and campus)'} days={dailyCharts?.combined ?? null} loading={loading} />
-          <DailyActivityChart title="Police force" days={dailyCharts?.police ?? null} loading={loading} />
-          {(!dailyCharts || dailyCharts.departments) && (
-            <DailyActivityChart title="Other departments" days={dailyCharts?.departments ?? null} loading={loading} />
-          )}
-          <DailyActivityChart title="Campus & agencies" days={dailyCharts?.campus ?? null} loading={loading} />
-        </div>
-        <p className="text-xs text-slate-600">Each day runs midnight to midnight, India time. A reprinted card counts on the day it was last printed.</p>
+        {(() => {
+          const groups = [
+            { key: 'combined', label: dailyCharts?.departments ? 'All passes' : 'Police and campus', rows: dailyCharts?.combined },
+            { key: 'police', label: 'Police force', rows: dailyCharts?.police },
+            ...(!dailyCharts || dailyCharts.departments ? [{ key: 'departments', label: 'Other departments', rows: dailyCharts?.departments ?? undefined }] : []),
+            { key: 'campus', label: 'Campus & agencies', rows: dailyCharts?.campus },
+          ];
+          const sum = (rows?: DayCount[]) => (rows ?? []).reduce((t, r) => ({ registered: t.registered + r.registered, printed: t.printed + r.printed }), { registered: 0, printed: 0 });
+          const tableGroups = [...groups.filter(group => group.key !== 'combined'), groups[0]];
+          const activeDays = (dailyCharts?.combined ?? []).map((row, i) => ({ row, i })).filter(({ row }) => row.registered || row.printed).reverse();
+          const dayName = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+          return (
+            <>
+              <dl aria-label="Registered and printed in the chosen dates" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                {groups.map(group => {
+                  const total = sum(group.rows);
+                  return (
+                    <div key={group.key} className={`operations-metric flex-col !items-stretch gap-1.5 ${group.key === 'combined' ? 'ring-1 ring-[#0B2545]/20' : ''}`}>
+                      <dt className="text-sm font-semibold text-[#0B2545]">{group.label}</dt>
+                      <dd className="grid grid-cols-2 gap-2">
+                        <span><span className="block text-xs text-slate-600">Registered</span>
+                          <span className="text-xl font-semibold tabular-nums text-[#0B2545]">{dailyCharts ? total.registered.toLocaleString() : '—'}</span></span>
+                        <span><span className="block text-xs text-slate-600">Printed</span>
+                          <span className="text-xl font-semibold tabular-nums text-blue-800">{dailyCharts ? total.printed.toLocaleString() : '—'}</span></span>
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+              <div className="operations-panel overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left text-sm">
+                  <caption className="sr-only">Registered and printed per day</caption>
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
+                    <tr>
+                      <th scope="col" rowSpan={2} className="py-2 pl-3 align-bottom font-medium">Day</th>
+                      {tableGroups.map(group => (
+                        <th key={group.key} scope="colgroup" colSpan={2} className={`border-l border-slate-200 px-2 pt-2 text-center font-semibold ${group.key === 'combined' ? 'text-[#0B2545]' : ''}`}>
+                          {group.key === 'combined' ? 'Total' : group.label}
+                        </th>
+                      ))}
+                    </tr>
+                    <tr>
+                      {tableGroups.flatMap(group => [
+                        <th key={`${group.key}-r`} scope="col" className="border-l border-slate-200 px-2 pb-2 text-right font-medium">Registered</th>,
+                        <th key={`${group.key}-p`} scope="col" className="px-2 pb-2 text-right font-medium">Printed</th>,
+                      ])}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {activeDays.map(({ row, i }) => (
+                      <tr key={row.day}>
+                        <th scope="row" className="whitespace-nowrap py-2 pl-3 font-medium">{dayName(row.day)}</th>
+                        {tableGroups.flatMap(group => {
+                          const cell = group.rows?.[i];
+                          const strong = group.key === 'combined' ? 'font-semibold text-[#0B2545]' : '';
+                          return [
+                            <td key={`${group.key}-r`} className={`border-l border-slate-100 px-2 py-2 text-right tabular-nums ${strong}`}>{cell?.registered ? cell.registered.toLocaleString() : '–'}</td>,
+                            <td key={`${group.key}-p`} className={`px-2 py-2 text-right tabular-nums ${strong}`}>{cell?.printed ? cell.printed.toLocaleString() : '–'}</td>,
+                          ];
+                        })}
+                      </tr>
+                    ))}
+                    {!activeDays.length && (
+                      <tr><td colSpan={1 + tableGroups.length * 2} className="py-4 text-center text-slate-600">{loading || !dailyCharts ? 'Loading…' : 'Nothing registered or printed in these dates.'}</td></tr>
+                    )}
+                  </tbody>
+                  {activeDays.length > 1 && (
+                    <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold text-[#0B2545]">
+                      <tr>
+                        <th scope="row" className="py-2 pl-3">Total</th>
+                        {tableGroups.flatMap(group => {
+                          const total = sum(group.rows);
+                          return [
+                            <td key={`${group.key}-r`} className="border-l border-slate-200 px-2 py-2 text-right tabular-nums">{total.registered.toLocaleString()}</td>,
+                            <td key={`${group.key}-p`} className="px-2 py-2 text-right tabular-nums">{total.printed.toLocaleString()}</td>,
+                          ];
+                        })}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </>
+          );
+        })()}
+        <p className="text-xs text-slate-600">Only days with activity are listed, newest first. Each day runs midnight to midnight, India time; a reprinted card counts on the day it was last printed.</p>
       </section>
 
       <div className="operations-enter grid items-start gap-4 md:grid-cols-2">
