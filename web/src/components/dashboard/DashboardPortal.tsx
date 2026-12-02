@@ -2,7 +2,8 @@
 
 import { OperationsHeader } from '../common/OperationsHeader';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { DailyActivityChart, fillSlots, type DayCount } from './DailyActivityChart';
 import { PillButton } from '../common/PillButton';
 import { policeZones } from '@/core/domain/police-zones';
 import {
@@ -66,6 +67,8 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const [policeStats, setPoliceStats] = useState<PoliceStats | null>(null);
   const [campusStats, setCampusStats] = useState<CampusStats | null>(null);
   const [departments, setDepartments] = useState<{ department: string; count: number }[] | null>(null);
+  const [daily, setDaily] = useState<{ police: DayCount[]; campus: DayCount[]; departments: DayCount[] | null } | null>(null);
+  const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' });
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<string>('');
 
@@ -76,6 +79,8 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
         fetch('/api/police-force/stats', { cache: 'no-store' }),
         fetch('/api/stats', { cache: 'no-store' }),
         fetch('/api/passes/departments-summary', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/stats/daily', { cache: 'no-store' })
+          .then(async res => setDaily(res.ok ? await res.json() : null)).catch(() => setDaily(null)),
       ]);
 
       if (pRes.ok) {
@@ -100,6 +105,44 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   useEffect(() => {
     fetchAllStats();
   }, [fetchAllStats]);
+
+  // Daily registered vs printed over the chosen dates (default: first activity to today, India time).
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const firstDay = useMemo(() => {
+    if (!daily) return today;
+    return [...daily.police, ...daily.campus, ...(daily.departments ?? [])].reduce((min, row) => (row.day.slice(0, 10) < min ? row.day.slice(0, 10) : min), today);
+  }, [daily, today]);
+  const rangeFrom = range.from || firstDay;
+  const rangeTo = range.to || today;
+  const dailyCharts = useMemo(() => {
+    if (!daily) return null;
+    const [from, to] = rangeFrom <= rangeTo ? [rangeFrom, rangeTo] : [rangeTo, rangeFrom];
+    // Up to 3 days: one point per hour; longer ranges: one per day.
+    const hourly = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 < 3;
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).reduce<Record<string, string>>((acc, part) => ({ ...acc, [part.type]: part.value }), {});
+    const now = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}`;
+    const police = fillSlots(daily.police, from, to, hourly, now);
+    const campus = fillSlots(daily.campus, from, to, hourly, now);
+    const departments = daily.departments ? fillSlots(daily.departments, from, to, hourly, now) : null;
+    const combined = police.map((row, i) => ({
+      day: row.day,
+      registered: row.registered + campus[i].registered + (departments?.[i].registered ?? 0),
+      printed: row.printed + campus[i].printed + (departments?.[i].printed ?? 0),
+    }));
+    return { police, campus, departments, combined };
+  }, [daily, rangeFrom, rangeTo]);
+  const daysBack = (n: number) => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - (n - 1));
+    return d.toISOString().slice(0, 10);
+  };
+  const presets = [
+    { label: 'Today', from: today },
+    { label: '7 days', from: daysBack(7) },
+    { label: '30 days', from: daysBack(30) },
+    { label: 'All', from: '' },
+  ];
 
   // Overall calculations
   const totalPolice = policeStats?.total || 0;
@@ -166,6 +209,40 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
           </div>
         ))}
       </dl>
+
+      <section aria-labelledby="dashboard-daily" className="space-y-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h3 id="dashboard-daily" className="text-base font-semibold text-[#0B2545]">Registered vs printed, {dailyCharts && dailyCharts.police[0]?.day.length > 10 ? 'per hour' : 'per day'}</h3>
+          <div role="group" aria-label="Dates shown in the charts" className="flex flex-wrap items-end gap-2 text-xs">
+            <div className="flex gap-1">
+              {presets.map(preset => {
+                const on = range.from === preset.from && !range.to;
+                return (
+                  <PillButton key={preset.label} size="sm" variant={on ? 'primary' : 'outline'} aria-pressed={on}
+                    onClick={() => setRange({ from: preset.from, to: '' })}>{preset.label}</PillButton>
+                );
+              })}
+            </div>
+            <label className="flex items-center gap-1 text-slate-700">From
+              <input type="date" value={rangeFrom} max={rangeTo} onChange={event => setRange(current => ({ ...current, from: event.target.value }))}
+                className="operations-input h-8 px-2 text-xs" />
+            </label>
+            <label className="flex items-center gap-1 text-slate-700">To
+              <input type="date" value={rangeTo} min={rangeFrom} max={today} onChange={event => setRange(current => ({ ...current, to: event.target.value }))}
+                className="operations-input h-8 px-2 text-xs" />
+            </label>
+          </div>
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <DailyActivityChart title={dailyCharts?.departments ? 'Combined (police, other departments, campus)' : 'Combined (police and campus)'} days={dailyCharts?.combined ?? null} loading={loading} />
+          <DailyActivityChart title="Police force" days={dailyCharts?.police ?? null} loading={loading} />
+          {(!dailyCharts || dailyCharts.departments) && (
+            <DailyActivityChart title="Other departments" days={dailyCharts?.departments ?? null} loading={loading} />
+          )}
+          <DailyActivityChart title="Campus & agencies" days={dailyCharts?.campus ?? null} loading={loading} />
+        </div>
+        <p className="text-xs text-slate-600">Up to 3 days are shown hour by hour (India time), longer ranges day by day. A reprinted card counts when it was last printed.</p>
+      </section>
 
       <div className="operations-enter grid items-start gap-4 md:grid-cols-2">
         <section aria-labelledby="dashboard-police" className="operations-panel">
