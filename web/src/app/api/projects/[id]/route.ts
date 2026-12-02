@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
-import { managesAccounts } from '@/core/domain/offices';
+import { isDistrictSp } from '@/core/domain/offices';
 import { cleanProjectDetails, findProjectRow, ProjectError, setProjectStatus, updateProject } from '@/modules/projects/projects.repository';
 
 /** SP: edit a project's details, or mark it completed / reopen it ({ status }). */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeRequest(req, ['ADMIN']);
   if (auth.errorResponse) return auth.errorResponse;
-  if (!managesAccounts(auth.user)) return NextResponse.json({ error: 'Only the SP can manage projects.' }, { status: 403 });
+  if (!isDistrictSp(auth.user)) return NextResponse.json({ error: 'Only the SP can manage projects.' }, { status: 403 });
   const id = Number((await params).id);
   if (!Number.isInteger(id) || id <= 0 || !(await findProjectRow(id))) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
   try {

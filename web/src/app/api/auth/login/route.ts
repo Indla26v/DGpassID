@@ -2,6 +2,31 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { verifyPassword, generateToken, tokenHash } from '@/lib/auth/password';
 import { checkCsrf, createSessionCookie } from '@/lib/auth/session-helper';
+import { query } from '@/infrastructure/db/pool';
+import type { UserEntity } from '@/core/domain/entities/user.entity';
+
+const dmy = (iso: string) => iso.split('-').reverse().join('-');
+
+/** Why a correct password still may not sign in now, or null. Mirrors the access check made on every request. */
+function accessClosedReason(user: UserEntity): string | null {
+  if (user.accessNotStarted) return `Your access starts on ${dmy(user.accessFrom ?? '')}.`;
+  if (user.accessEnded) return `Your access ended on ${dmy(user.accessTo ?? '')}.`;
+  const projectLogin = user.role === 'POLICE_PRINT' || user.role === 'BANDOBAST_OFFICER' || (user.role === 'ADMIN' && user.projectId != null);
+  if (projectLogin && user.projectStatus !== 'ONGOING') {
+    return user.projectName ? `"${user.projectName}" is completed; its logins no longer work.` : 'This login has no ongoing project.';
+  }
+  return null;
+}
+
+/** One audit line the first time an expired login tries to sign in after its end date. */
+async function noteAccessExpired(email: string, role: string, lastDay: string) {
+  await query(
+    `INSERT INTO audit_logs (action, performed_by, user_role, details)
+     SELECT 'USER_ACCESS_EXPIRED', $1::text, $2::text, $3::text
+      WHERE NOT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'USER_ACCESS_EXPIRED' AND performed_by = $1::text AND details = $3::text)`,
+    [email, role, `Access ended on ${dmy(lastDay)}; sign-in refused.`],
+  );
+}
 
 export async function POST(req: Request) {
   if (!checkCsrf(req)) {
@@ -46,6 +71,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Email or password is incorrect.' }, { status: 401 });
     }
 
+    // Time-limited and project logins (only told after the password is right).
+    const closed = accessClosedReason(user);
+    if (closed) {
+      if (user.accessEnded) await noteAccessExpired(user.email, user.role, user.accessTo ?? '');
+      return NextResponse.json({ error: closed }, { status: 403 });
+    }
+
     await services.userRepository.resetLoginAttempts(attemptKey);
     await services.userRepository.deleteExpiredSessions();
 
@@ -70,6 +102,8 @@ export async function POST(req: Request) {
       role: user.role,
       officeId: user.officeId,
       policePrintScope: user.policePrintScope,
+      projectId: user.projectId ?? null,
+      accessTo: user.accessTo ?? null,
       is_active: user.is_active,
     };
 

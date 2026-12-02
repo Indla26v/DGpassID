@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { hashPassword } from '@/lib/auth/password';
-import { isOfficeId, type OfficeId } from '@/core/domain/offices';
+import { isDistrictSp, isOfficeId, isProjectAdmin, type OfficeId } from '@/core/domain/offices';
+import type { AccessWindow } from '@/core/interfaces/user-repository.interface';
 import { SessionUser, UserEntity, UserRole } from '@/core/domain/entities/user.entity';
 import { parsePolicePrintScope } from '@/core/domain/police-print-scope';
 import { withProject } from '@/modules/projects/project-context';
@@ -29,8 +30,12 @@ function checkPassword(value: unknown): string | null {
  * Accounts the actor may change: never their own here (use Change password), and an SP (district office admin)
  * may not change a system administrator (an administrator with no office).
  */
-function protectedReason(actor: SessionUser, target: Pick<UserEntity, 'id' | 'role' | 'officeId'>): string | null {
+function protectedReason(actor: SessionUser, target: Pick<UserEntity, 'id' | 'role' | 'officeId' | 'projectId'>): string | null {
   if (target.id === actor.id) return 'Use "Change my password" for your own account; you cannot disable, edit or delete it here.';
+  // A project admin manages only the zone / sector and print logins of their own project.
+  if (isProjectAdmin(actor) && (target.projectId !== actor.projectId || target.role === 'ADMIN')) {
+    return 'You can manage only the zone / sector and print logins of your project.';
+  }
   if (actor.officeId === 'district' && target.role === 'ADMIN' && !target.officeId) {
     return 'Only a system administrator can change a system administrator account.';
   }
@@ -46,16 +51,48 @@ async function loadTarget(actor: SessionUser, id: unknown) {
   return { target };
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Access dates from the request ({ accessFrom, accessTo }, YYYY-MM-DD; empty = no limit), or an error message. */
+function accessFrom(body: Record<string, unknown>): AccessWindow | string {
+  const read = (value: unknown) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text) return null;
+    return DATE.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) ? text : undefined;
+  };
+  const from = read(body.accessFrom);
+  const to = read(body.accessTo);
+  if (from === undefined || to === undefined) return 'Enter the access dates as dates.';
+  if (from && to && to < from) return 'The last day of access cannot be before the first day.';
+  return { from, to };
+}
+
+const dmy = (iso: string | null | undefined) => (iso ? iso.split('-').reverse().join('-') : 'no limit');
+
 async function audit(actor: SessionUser, action: string, details: string) {
   await services.auditRepository.createLog({ action, performed_by: actor.email, user_role: 'ADMIN', details });
 }
 
+/**
+ * Accounts of the open project plus the shared ones (the SP, campus logins); ?scope=all lists every project's (SP).
+ * A project admin sees only their own project's logins.
+ */
 async function handleGET(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const users = await services.userRepository.list();
-  return NextResponse.json({ users }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const project = currentProject();
+  const sp = isDistrictSp(auth.user);
+  const all = sp && new URL(req.url).searchParams.get('scope') === 'all';
+  const users = all ? await services.userRepository.list()
+    : sp ? await services.userRepository.list({ projectId: project?.id ?? null, includeShared: true })
+      : await services.userRepository.list({ projectId: auth.user.projectId ?? -1, includeShared: false });
+  return NextResponse.json({
+    users,
+    project: project ? { id: project.id, name: project.name, validFrom: project.validFrom, validTo: project.validTo, status: project.status } : null,
+    canGrantAccess: sp,
+    scope: all ? 'all' : 'project',
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 async function handlePOST(req: Request) {
@@ -78,10 +115,22 @@ async function handlePOST(req: Request) {
     if (!['ADMIN', 'PRINT_TEAM', 'POLICE_PRINT', 'BANDOBAST_OFFICER'].includes(role)) {
       return NextResponse.json({ error: 'Choose a valid role.' }, { status: 400 });
     }
+    const sp = isDistrictSp(auth.user);
+    const projectAdmin = role === 'ADMIN' && body.projectAdmin === true;
+    // A project admin adds only zone / sector and print logins for their own project.
+    if (!sp && role !== 'POLICE_PRINT' && role !== 'BANDOBAST_OFFICER') {
+      return NextResponse.json({ error: 'You can add only zone / sector and print logins for your project.' }, { status: 403 });
+    }
+    const access = accessFrom(body);
+    if (typeof access === 'string') return NextResponse.json({ error: access }, { status: 400 });
+    if (!sp && (access.from || access.to)) {
+      return NextResponse.json({ error: 'Only the SP can set access dates.' }, { status: 403 });
+    }
     const scope = role === 'POLICE_PRINT' || role === 'BANDOBAST_OFFICER' ? parsePolicePrintScope(body.policePrintScope) : [];
     if (!scope) return NextResponse.json({ error: 'Select at least one valid police zone or sector.' }, { status: 400 });
 
-    const officeId = body.officeId || null;
+    // A project admin works like the SP (district office) inside one project.
+    const officeId = projectAdmin ? 'district' : body.officeId || null;
     if (officeId !== null && (role !== 'ADMIN' || !isOfficeId(officeId))) {
       return NextResponse.json({ error: 'Choose a valid office for an administrator.' }, { status: 400 });
     }
@@ -95,15 +144,21 @@ async function handlePOST(req: Request) {
     }
 
     const passwordHash = hashPassword(password);
-    // Zone / sector and police print logins belong to the project open now; their areas are that project's zones.
-    const scoped = role === 'POLICE_PRINT' || role === 'BANDOBAST_OFFICER';
+    // Zone / sector, police print and project admin logins belong to the project open now (their areas are that
+    // project's zones). Campus logins (print team, office admins) stay shared, as campus passes are.
+    const scoped = role === 'POLICE_PRINT' || role === 'BANDOBAST_OFFICER' || projectAdmin;
     const project = currentProject();
-    if (scoped && !project) return NextResponse.json({ error: 'Open a project first: zone / sector logins belong to a project.' }, { status: 409 });
+    if (scoped && !project) return NextResponse.json({ error: 'Open a project first: this login belongs to a project.' }, { status: 409 });
     if (scoped && project?.status === 'COMPLETED') {
       return NextResponse.json({ error: `"${project.name}" is completed; open an ongoing project to add its logins.` }, { status: 409 });
     }
-    const created = await services.userRepository.create(email, name, role, passwordHash, officeId, scope, scoped ? project!.id : null);
-    await audit(auth.user, 'USER_CREATED', `Created user ${email} with role ${role}.`);
+    if (!scoped && (access.from || access.to)) {
+      return NextResponse.json({ error: 'Access dates apply to project logins only.' }, { status: 400 });
+    }
+    const created = await services.userRepository.create(email, name, role, passwordHash, officeId, scope, scoped ? project!.id : null, access);
+    const window = access.from || access.to ? `, access ${dmy(access.from)} to ${dmy(access.to)}` : '';
+    await audit(auth.user, 'USER_CREATED',
+      `Created user ${email} with role ${projectAdmin ? 'PROJECT ADMIN' : role}${scoped ? ` for "${project!.name}"` : ''}${window}.`);
     return NextResponse.json({ user: created }, { status: 201 });
   } catch (error) {
     console.error('Create user error:', error);
@@ -117,6 +172,7 @@ async function handlePOST(req: Request) {
  * - is_active: enable or disable (disabling signs the account out)
  * - action 'details': name, email (login ID), officeId (administrators)
  * - action 'password': password (signs the account out everywhere)
+ * - action 'access': accessFrom / accessTo of a project login (SP only; ended access signs it out)
  */
 async function handlePATCH(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN'], true);
@@ -163,6 +219,17 @@ async function handlePATCH(req: Request) {
         officeId !== target.officeId ? `office ${target.officeId ?? 'none'} → ${officeId ?? 'none'}` : '',
       ].filter(Boolean);
       await audit(auth.user, 'USER_UPDATED', `Updated account ${target.email}${changes.length ? `: ${changes.join(', ')}` : ' (no changes)'}.`);
+      return NextResponse.json({ success: true });
+    }
+
+    if (body.action === 'access') {
+      if (!isDistrictSp(auth.user)) return NextResponse.json({ error: 'Only the SP can set access dates.' }, { status: 403 });
+      if (target.projectId == null) return NextResponse.json({ error: 'Access dates apply to project logins only.' }, { status: 400 });
+      const access = accessFrom(body);
+      if (typeof access === 'string') return NextResponse.json({ error: access }, { status: 400 });
+      await services.userRepository.setAccess(target.id, access);
+      await audit(auth.user, 'USER_ACCESS_UPDATED',
+        `Access of ${target.email}: ${dmy(target.accessFrom)} to ${dmy(target.accessTo)} → ${dmy(access.from)} to ${dmy(access.to)}.`);
       return NextResponse.json({ success: true });
     }
 

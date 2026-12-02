@@ -125,8 +125,9 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
     const departments = daily.departments ? fillSlots(daily.departments, from, to, false, now) : null;
     const combined = police.map((row, i) => ({
       day: row.day,
-      registered: row.registered + campus[i].registered + (departments?.[i].registered ?? 0),
-      printed: row.printed + campus[i].printed + (departments?.[i].printed ?? 0),
+      // The open project's own work; campus passes are shared by all projects and charted on their own.
+      registered: row.registered + (departments?.[i].registered ?? 0),
+      printed: row.printed + (departments?.[i].printed ?? 0),
     }));
     return { police, campus, departments, combined };
   }, [daily, rangeFrom, rangeTo]);
@@ -146,14 +147,13 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const totalPolice = policeStats?.total || 0;
   const totalCampus = campusStats?.total || 0;
   const campusOffices = campusStats?.offices?.filter(office => office.id !== 'unassigned') ?? [];
-  const grandTotal = totalPolice + totalCampus;
-
-  const totalReadyToPrint = (policeStats?.dutyAssigned || 0) + (campusStats?.readyToPrint || 0);
-  const totalPrinted = (policeStats?.printed || 0) + (campusStats?.printed || 0);
-  const totalDistributed = (policeStats?.collected || 0) + (campusStats?.issued || 0);
+  // Top figures are the open project's (police force); campus passes are shared by all projects and shown below.
+  const totalReadyToPrint = policeStats?.dutyAssigned || 0;
+  const totalPrinted = policeStats?.printed || 0;
+  const totalDistributed = policeStats?.collected || 0;
 
   const metrics = [
-    { label: 'Passes registered', value: grandTotal, detail: `${totalPolice.toLocaleString()} police · ${totalCampus.toLocaleString()} campus`, icon: Layers, tone: 'bg-slate-100 text-[#0B2545]' },
+    { label: 'Personnel registered', value: totalPolice, detail: `This project · campus (all projects): ${totalCampus.toLocaleString()}`, icon: Layers, tone: 'bg-slate-100 text-[#0B2545]' },
     { label: 'Ready to print', value: totalReadyToPrint, icon: CheckCircle2, tone: 'bg-amber-50 text-amber-800' },
     { label: 'Badges printed', value: totalPrinted, icon: Printer, tone: 'bg-blue-50 text-blue-800' },
     { label: 'Passes issued', value: totalDistributed, icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-800' },
@@ -232,12 +232,12 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
           </div>
         </div>
         <div className="grid gap-3 lg:grid-cols-2">
-          <DailyActivityChart title={dailyCharts?.departments ? 'Combined (police, other departments, campus)' : 'Combined (police and campus)'} days={dailyCharts?.combined ?? null} loading={loading} />
+          <DailyActivityChart title={dailyCharts?.departments ? 'This project (police and other departments)' : 'This project (police)'} days={dailyCharts?.combined ?? null} loading={loading} />
           <DailyActivityChart title="Police force" days={dailyCharts?.police ?? null} loading={loading} />
           {(!dailyCharts || dailyCharts.departments) && (
             <DailyActivityChart title="Other departments" days={dailyCharts?.departments ?? null} loading={loading} />
           )}
-          <DailyActivityChart title="Campus & agencies" days={dailyCharts?.campus ?? null} loading={loading} />
+          <DailyActivityChart title="Campus & agencies · all projects" days={dailyCharts?.campus ?? null} loading={loading} />
         </div>
         <p className="text-xs text-slate-600">Each day runs midnight to midnight, India time. A reprinted card counts on the day it was last printed.</p>
       </section>
@@ -297,6 +297,7 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
             <h3 id="dashboard-campus" className="flex items-center gap-2 text-base font-semibold text-[#0B2545]">
               <Building2 aria-hidden="true" className="size-4 shrink-0 text-[#8B1A1A]" />
               Campus &amp; Agencies
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">All projects</span>
             </h3>
             <PillButton variant="outline" size="sm" onClick={() => onNavigatePortal('admin')}>Open Campus &amp; Agencies</PillButton>
           </div>

@@ -33,6 +33,19 @@ export function managesAccounts(user: { role: string; officeId?: OfficeId | null
   return user.role === 'ADMIN' && (!user.officeId || user.officeId === 'district');
 }
 
+/**
+ * A project admin: an administrator bound to one project (usually for a limited time, e.g. an ASP for one event).
+ * Works like the SP inside that project, but cannot see other projects, manage projects or grant access.
+ */
+export function isProjectAdmin(user: { role: string; officeId?: OfficeId | null; projectId?: number | null }) {
+  return managesAccounts(user) && user.projectId != null;
+}
+
+/** The SP (district office) proper: works across all projects and manages them. */
+export function isDistrictSp(user: { role: string; officeId?: OfficeId | null; projectId?: number | null }) {
+  return managesAccounts(user) && user.projectId == null;
+}
+
 export function isSubdivisionUser(user: { role: string; officeId?: OfficeId | null }): boolean {
   return Boolean(user.officeId && user.officeId !== 'district');
 }

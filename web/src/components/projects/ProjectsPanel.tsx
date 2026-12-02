@@ -28,6 +28,8 @@ export function ProjectsPanel() {
   const [scheme, setScheme] = useState<{ project: ProjectSummary; start: SchemeStart } | null>(null);
   const [confirm, setConfirm] = useState<ProjectSummary | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
+  // The SP manages projects; a project admin sees only their own project and can work on its scheme.
+  const [canManage, setCanManage] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -36,6 +38,7 @@ export function ProjectsPanel() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not load projects.');
       setProjects(data.projects);
+      setCanManage(Boolean(data.canManage));
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load projects.');
@@ -86,12 +89,12 @@ export function ProjectsPanel() {
     const from = projectDateLabel(project.validFrom);
     const to = projectDateLabel(project.validTo);
     const menu: MenuItem[] = done
-      ? [{ label: 'Reopen project', icon: <RotateCcw className="size-4" aria-hidden="true" />, onSelect: () => void setStatus(project, 'ONGOING') }]
+      ? (canManage ? [{ label: 'Reopen project', icon: <RotateCcw className="size-4" aria-hidden="true" />, onSelect: () => void setStatus(project, 'ONGOING') }] : [])
       : [
-        { label: 'Edit details', icon: <Settings2 className="size-4" aria-hidden="true" />, onSelect: () => editDetails(project) },
+        ...(canManage ? [{ label: 'Edit details', icon: <Settings2 className="size-4" aria-hidden="true" />, onSelect: () => editDetails(project) }] : []),
         ...(hasScheme ? [{ label: 'Edit scheme', icon: <PencilLine className="size-4" aria-hidden="true" />, onSelect: () => setScheme({ project, start: 'current' }) }] : []),
         { label: hasScheme ? 'Replace from workbook' : 'Upload workbook', icon: <Upload className="size-4" aria-hidden="true" />, onSelect: () => setScheme({ project, start: 'upload' }) },
-        { label: 'Mark completed', icon: <Lock className="size-4" aria-hidden="true" />, onSelect: () => setConfirm(project), danger: true },
+        ...(canManage ? [{ label: 'Mark completed', icon: <Lock className="size-4" aria-hidden="true" />, onSelect: () => setConfirm(project), danger: true }] : []),
       ];
     const figures: [string, number][] = [
       ['Zones', project.zones], ['Duty points', project.dutyPoints], ['Strength', project.totalAllocation],
@@ -102,7 +105,7 @@ export function ProjectsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate text-base font-extrabold text-slate-900">{project.name}</h3>
+              <h3 className="min-w-0 break-words text-base font-extrabold leading-snug text-slate-900">{project.name}</h3>
               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${done ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700'}`}>
                 {done ? <Lock className="size-3" aria-hidden="true" /> : <CheckCircle2 className="size-3" aria-hidden="true" />}{done ? 'Completed' : 'Ongoing'}
               </span>
@@ -114,8 +117,8 @@ export function ProjectsPanel() {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <ActionsMenu text="Manage" label={`Manage ${project.name}`} disabled={busy} items={menu} />
-            {!isCurrent && (
+            {menu.length > 0 && <ActionsMenu text="Manage" label={`Manage ${project.name}`} disabled={busy} items={menu} />}
+            {!isCurrent && canManage && (
               <PillButton type="button" size="sm" variant="primary" icon={<ChevronRight className="size-3.5" aria-hidden="true" />} onClick={() => void open(project)}>Open</PillButton>
             )}
           </div>
@@ -170,7 +173,7 @@ export function ProjectsPanel() {
           </h2>
           <p className="text-sm text-slate-600">Each bandobast event has its own scheme, personnel, logins, passports and messages.</p>
         </div>
-        <PillButton type="button" variant="crimson" icon={<Plus className="size-4" aria-hidden="true" />} onClick={() => setForm({ id: null, values: EMPTY })}>New project</PillButton>
+        {canManage && <PillButton type="button" variant="crimson" icon={<Plus className="size-4" aria-hidden="true" />} onClick={() => setForm({ id: null, values: EMPTY })}>New project</PillButton>}
       </div>
 
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{error}</p>}

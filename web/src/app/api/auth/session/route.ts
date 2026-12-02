@@ -15,6 +15,8 @@ export async function GET(req: Request) {
       role: auth.user.role,
       officeId: auth.user.officeId,
       policePrintScope: auth.user.policePrintScope,
+      projectId: auth.user.projectId ?? null,
+      accessTo: auth.user.accessTo ?? null,
       is_active: true,
     },
   });

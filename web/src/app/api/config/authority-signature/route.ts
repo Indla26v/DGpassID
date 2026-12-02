@@ -2,13 +2,17 @@ import { NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { services } from '@/core/services/service-container';
 import { authorizeRequest } from '@/lib/auth/session-helper';
-import { canAccessOffice, isOfficeId } from '@/core/domain/offices';
+import { canAccessOffice, isOfficeId, isProjectAdmin } from '@/core/domain/offices';
+
+const projectAdminDenied = () => NextResponse.json(
+  { error: 'Only the SP can change the office signature.' }, { status: 403 });
 import { isSignatureImage, isSignaturePreset } from '@/lib/signature-validation';
 import { photoLink, storedImageDataUrl } from '@/lib/photo-storage';
 
 export async function DELETE(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);
   if (auth.errorResponse) return auth.errorResponse;
+  if (isProjectAdmin(auth.user)) return projectAdminDenied();
   try {
     await services.configRepository.removeAuthoritySignature(auth.user);
     return NextResponse.json({ success: true });
@@ -53,6 +57,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN']);
   if (auth.errorResponse) return auth.errorResponse;
+  if (isProjectAdmin(auth.user)) return projectAdminDenied();
 
   try {
     const body = await req.json();

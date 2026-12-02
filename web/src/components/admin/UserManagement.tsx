@@ -12,10 +12,12 @@ import type { UserRole } from '@/core/domain/entities/user.entity';
 import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { PolicePrintScopePicker } from './PolicePrintScopePicker';
 import { useOptionalScheme } from '../projects/SchemeProvider';
-import { Ban, Check, CheckCircle2, Copy, KeyRound, Pencil, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react';
+import { Ban, CalendarClock, Check, CheckCircle2, Copy, KeyRound, Pencil, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react';
 import {
-  ActionsMenu, ChangePasswordDialog, EditAccountDialog, generatePassword, ResetPasswordDialog, useCopy, type AccountRecord,
+  AccessDialog, accessState, ActionsMenu, ChangePasswordDialog, EditAccountDialog, generatePassword, ResetPasswordDialog, useCopy,
+  type AccountRecord,
 } from './AccountDialogs';
+import { DatePicker, todayIso } from '../common/DatePicker';
 
 const ROLE_LABELS: Record<UserRole, string> = {
   ADMIN: 'Administrator',
@@ -24,6 +26,10 @@ const ROLE_LABELS: Record<UserRole, string> = {
   BANDOBAST_OFFICER: 'Zone / sector officer',
 };
 const isScoped = (role: UserRole) => role === 'POLICE_PRINT' || role === 'BANDOBAST_OFFICER';
+/** The role picker's choices: the four roles plus "Project admin" (an administrator bound to the open project). */
+type RoleChoice = UserRole | 'PROJECT_ADMIN';
+const roleLabel = (u: Pick<AccountRecord, 'role' | 'projectId'>) => (u.role === 'ADMIN' && u.projectId != null ? 'Project admin' : ROLE_LABELS[u.role]);
+const ACCESS_TONE = { wait: 'bg-amber-50 text-amber-800', open: 'bg-sky-50 text-sky-800', ended: 'bg-rose-50 text-rose-800' } as const;
 
 function PoliceAssignments({ scope }: { scope: PolicePrintScope[] }) {
   if (!scope.length) return <span className="text-slate-500">Unassigned</span>;
@@ -61,6 +67,13 @@ export const UserManagement: React.FC = () => {
   const { user } = useAuth();
   const openProject = useOptionalScheme()?.project ?? null;
   const [users, setUsers] = useState<AccountRecord[]>([]);
+  // The SP sees the open project's logins plus shared ones, or every project's; a project admin only their own.
+  const [canGrantAccess, setCanGrantAccess] = useState(false);
+  const [listScope, setListScope] = useState<'project' | 'all'>('project');
+  const [accessFor, setAccessFor] = useState<AccountRecord | null>(null);
+  const [accessFrom, setAccessFrom] = useState('');
+  const [accessTo, setAccessTo] = useState('');
+  const today = todayIso();
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
@@ -72,7 +85,8 @@ export const UserManagement: React.FC = () => {
   const { copied, copy } = useCopy();
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
   useEffect(() => { setPassword(generatePassword()); }, []);
-  const [role, setRole] = useState<UserRole>('PRINT_TEAM');
+  const projectAdmin = user.role === 'ADMIN' && user.projectId != null;
+  const [role, setRole] = useState<RoleChoice>(projectAdmin ? 'BANDOBAST_OFFICER' : 'PRINT_TEAM');
   const [policePrintScope, setPolicePrintScope] = useState<PolicePrintScope[]>([]);
   const [officeId, setOfficeId] = useState<OfficeId | ''>(user.officeId === 'district' ? 'district' : '');
 
@@ -85,12 +99,13 @@ export const UserManagement: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [changingOwn, setChangingOwn] = useState(false);
 
-  const loadUsers = async () => {
+  const loadUsers = async (scope = listScope) => {
     try {
-      const res = await fetch('/api/users', { cache: 'no-store' });
+      const res = await fetch(`/api/users${scope === 'all' ? '?scope=all' : ''}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load users');
       setUsers(data.users || []);
+      setCanGrantAccess(Boolean(data.canGrantAccess));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load accounts.');
     }
@@ -98,7 +113,19 @@ export const UserManagement: React.FC = () => {
 
   useEffect(() => {
     loadUsers();
-  }, []);
+  }, [openProject?.id]);
+
+  // A new project admin's access defaults to the project's dates.
+  const projectLogin = role === 'PROJECT_ADMIN' || isScoped(role as UserRole);
+  useEffect(() => {
+    if (role === 'PROJECT_ADMIN') {
+      setAccessFrom(openProject?.validFrom ?? '');
+      setAccessTo(openProject?.validTo ?? '');
+    } else if (!projectLogin) {
+      setAccessFrom('');
+      setAccessTo('');
+    }
+  }, [role, openProject?.id]);
 
   const shown = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -124,7 +151,14 @@ export const UserManagement: React.FC = () => {
       const res = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password, role, officeId: role === 'ADMIN' ? officeId || null : null, policePrintScope }),
+        body: JSON.stringify({
+          name, email, password,
+          role: role === 'PROJECT_ADMIN' ? 'ADMIN' : role,
+          projectAdmin: role === 'PROJECT_ADMIN',
+          officeId: role === 'ADMIN' ? officeId || null : null,
+          policePrintScope,
+          ...(canGrantAccess && projectLogin ? { accessFrom, accessTo } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to create user');
@@ -182,7 +216,8 @@ export const UserManagement: React.FC = () => {
 
   /** Your own account and (for the SP) the system administrator are not changed from this list. */
   const lockedReason = (u: AccountRecord) => (u.id === user.id ? 'Your account'
-    : user.officeId === 'district' && u.role === 'ADMIN' && !u.officeId ? 'System administrator' : null);
+    : user.officeId === 'district' && u.role === 'ADMIN' && !u.officeId ? 'System administrator'
+      : projectAdmin && (u.role === 'ADMIN' || u.projectId !== user.projectId) ? 'Managed by the SP' : null);
 
   return (
     <section className="min-w-0 space-y-4">
@@ -199,9 +234,11 @@ export const UserManagement: React.FC = () => {
           </p>
         </div>
         <div className="operations-panel p-4">
-          <h3 className="font-semibold text-[#0B2545]">Print team</h3>
+          <h3 className="font-semibold text-[#0B2545]">{projectAdmin ? 'Your project' : 'Project admin'}</h3>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-            Submit and edit pending passes, view the print queue, print approved cards and record reprints.
+            {projectAdmin
+              ? <>You manage the zone / sector and print logins of <span className="font-semibold text-slate-700">{openProject?.name}</span>. Other accounts are managed by the SP.</>
+              : 'Temporary administrator for one project (e.g. an ASP for one event): works only in that project, between the access dates, and is signed out on its own when they end.'}
           </p>
         </div>
       </div>
@@ -272,8 +309,15 @@ export const UserManagement: React.FC = () => {
             <CustomSelect
               ariaLabel="Permission role"
               value={role}
-              onChange={(value) => setRole(value as UserRole)}
-              options={[{ value: 'PRINT_TEAM', label: 'Print team' }, { value: 'POLICE_PRINT', label: 'Police print operator' }, { value: 'BANDOBAST_OFFICER', label: 'Zone / sector officer (duty points)' }, { value: 'ADMIN', label: 'Administrator' }]}
+              onChange={(value) => setRole(value as RoleChoice)}
+              options={projectAdmin
+                ? [{ value: 'BANDOBAST_OFFICER', label: 'Zone / sector officer (duty points)' }, { value: 'POLICE_PRINT', label: 'Police print operator' }]
+                : [
+                  { value: 'PRINT_TEAM', label: 'Print team (campus, all projects)' }, { value: 'POLICE_PRINT', label: 'Police print operator' },
+                  { value: 'BANDOBAST_OFFICER', label: 'Zone / sector officer (duty points)' },
+                  ...(openProject && openProject.status !== 'COMPLETED' ? [{ value: 'PROJECT_ADMIN', label: `Project admin (${openProject.name})` }] : []),
+                  { value: 'ADMIN', label: 'Administrator (office)' },
+                ]}
               className="mt-1.5"
             />
           </div>
@@ -282,21 +326,41 @@ export const UserManagement: React.FC = () => {
               emptyLabel={user.officeId ? undefined : 'System administrator'} />
           )}
         </div>
-        {isScoped(role) && (
-          <>
-            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-              This login belongs to the open project, <span className="font-semibold">{openProject?.name ?? 'none'}</span>, and stops working when that project is completed.
-            </p>
-            <PolicePrintScopePicker value={policePrintScope} onChange={setPolicePrintScope} />
-          </>
+        {projectLogin && (
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            This login belongs to <span className="font-semibold">{openProject?.name ?? 'no project'}</span>: it sees only that project and stops working when the project is completed
+            {canGrantAccess ? ' or its access dates end.' : '.'}
+          </p>
         )}
-        <PillButton type="submit" variant="crimson" disabled={loading || (isScoped(role) && !policePrintScope.length)}>
+        {projectLogin && canGrantAccess && (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="text-xs font-medium text-slate-600">Access from (first day)
+              <div className="mt-1.5"><DatePicker ariaLabel="Access from" value={accessFrom} max={accessTo || undefined} onChange={setAccessFrom} placeholder="No limit" /></div>
+            </div>
+            <div className="text-xs font-medium text-slate-600">Access to (last day)
+              <div className="mt-1.5"><DatePicker ariaLabel="Access to" value={accessTo} min={accessFrom || undefined} onChange={setAccessTo} placeholder="No limit" /></div>
+            </div>
+            <p className="self-end text-[11px] text-slate-500 sm:col-span-2">
+              India time, both days included. After the last day the login is signed out and refused on its own; you can change the dates later.
+            </p>
+          </div>
+        )}
+        {isScoped(role as UserRole) && <PolicePrintScopePicker value={policePrintScope} onChange={setPolicePrintScope} />}
+        <PillButton type="submit" variant="crimson" disabled={loading || (isScoped(role as UserRole) && !policePrintScope.length)}>
           {loading ? 'Saving…' : 'Create account'}
         </PillButton>
       </form>
 
       {/* Find accounts */}
       <div className="operations-panel flex flex-wrap items-end gap-2.5 p-3 sm:p-4">
+        {canGrantAccess && (
+          <div role="group" aria-label="Which accounts" className="flex gap-1">
+            {([['project', openProject ? `${openProject.name} + shared` : 'Shared'], ['all', 'All projects']] as const).map(([value, label]) => (
+              <PillButton key={value} type="button" size="sm" variant={listScope === value ? 'secondary' : 'outline'} aria-pressed={listScope === value}
+                onClick={() => { setListScope(value); void loadUsers(value); }}>{label}</PillButton>
+            ))}
+          </div>
+        )}
         <label className="relative min-w-56 flex-1">
           <span className="sr-only">Search accounts</span>
           <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
@@ -337,18 +401,30 @@ export const UserManagement: React.FC = () => {
                       <p className="mt-0.5 text-xs text-slate-500">{u.email}</p>
                       <p className="mt-0.5 text-[11px] text-slate-400">{signInLabel(u.lastSignIn)}</p>
                     </td>
-                    <td className="p-4 align-top text-slate-700">{ROLE_LABELS[u.role]}</td>
+                    <td className="p-4 align-top text-slate-700">{roleLabel(u)}</td>
                     <td className="p-4 align-top">{isScoped(u.role)
                       ? <>
                           <p className="mb-1 text-xs font-semibold text-slate-500">{u.projectName ?? 'No project'}</p>
                           <PoliceAssignments scope={u.policePrintScope ?? []} />
                         </>
-                      : OFFICES.find(office => office.id === u.officeId)?.name ?? (u.role === 'ADMIN' ? 'System-wide' : 'Unassigned')}</td>
+                      : u.projectId != null ? <span className="text-sm font-medium text-slate-800">{u.projectName}</span>
+                        : <>
+                            {OFFICES.find(office => office.id === u.officeId)?.name ?? (u.role === 'ADMIN' ? 'System-wide' : 'Unassigned')}
+                            <p className="mt-0.5 text-[11px] text-slate-400">All projects</p>
+                          </>}</td>
                     <td className="p-4 align-top">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
                         {u.is_active ? <CheckCircle2 aria-hidden="true" className="size-3" /> : <Ban aria-hidden="true" className="size-3" />}
                         {u.is_active ? 'Active' : 'Disabled'}
                       </span>
+                      {(() => {
+                        const state = accessState(u, today);
+                        return state && (
+                          <span className={`mt-1 flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${ACCESS_TONE[state.tone]}`}>
+                            <CalendarClock aria-hidden="true" className="size-3" />{state.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="p-4 align-top text-right">
                       {u.id === user.id ? (
@@ -361,6 +437,9 @@ export const UserManagement: React.FC = () => {
 <ActionsMenu label={`Manage ${u.name}`} disabled={loading} items={[
                           { label: 'Edit details', icon: <Pencil aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => setEditing(u) },
                           { label: 'Reset password', icon: <KeyRound aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => setResetting(u) },
+                          ...(canGrantAccess && u.projectId != null
+                            ? [{ label: 'Access dates', icon: <CalendarClock aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => setAccessFor(u) }]
+                            : []),
                           u.is_active
                             ? { label: 'Disable account', icon: <Ban aria-hidden="true" className="size-4 text-slate-500" />, onSelect: () => void toggleActive(u) }
                             : { label: 'Enable account', icon: <CheckCircle2 aria-hidden="true" className="size-4 text-emerald-600" />, onSelect: () => void toggleActive(u) },
@@ -399,6 +478,10 @@ export const UserManagement: React.FC = () => {
       {editing && (
         <EditAccountDialog account={editing} canEditScope={editing.projectId === openProject?.id} allowSystemAdmin={!user.officeId}
           onClose={() => setEditing(null)} onSaved={message => void done(message)} />
+      )}
+      {accessFor && (
+        <AccessDialog account={accessFor} defaults={{ from: openProject?.validFrom ?? null, to: openProject?.validTo ?? null }}
+          onClose={() => setAccessFor(null)} onSaved={message => { setAccessFor(null); void done(message); }} />
       )}
       {resetting && <ResetPasswordDialog account={resetting} onClose={() => setResetting(null)} onSaved={message => void done(message)} />}
       {changingOwn && <ChangePasswordDialog onClose={() => setChangingOwn(false)} />}

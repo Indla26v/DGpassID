@@ -1,8 +1,9 @@
 /**
  * The project a request works on, and its scheme.
  *
- * - Zone / sector officer and police print logins belong to one project (app_users.project_id).
- * - Admins work on the project chosen in the header picker (cookie dgp_project), else the newest ongoing one.
+ * - Zone / sector officer and police print logins, and project admins, belong to one project (app_users.project_id).
+ * - The SP and campus logins work on the project chosen in the header picker (cookie dgp_project), else the newest
+ *   ongoing one.
  *
  * Route handlers are wrapped with withProject(...): it resolves the project once and runs the handler inside it,
  * so currentScheme() / currentProject() / requireProjectId() work anywhere below (repositories, PDFs, parsers).
@@ -31,7 +32,7 @@ function cookieValue(req: Request, name: string): string | null {
 export async function resolveProjectScheme(req: Request, user: SessionUser | null): Promise<SchemeData> {
   if (!user) return EMPTY_SCHEME;
   let row = null;
-  if (SCOPED_POLICE_ROLES.includes(user.role)) {
+  if (user.projectId != null || SCOPED_POLICE_ROLES.includes(user.role)) {
     row = user.projectId ? await findProjectRow(user.projectId) : null;
     return row ? loadSchemeData(row) : EMPTY_SCHEME;
   }

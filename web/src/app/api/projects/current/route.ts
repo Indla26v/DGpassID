@@ -14,7 +14,8 @@ export async function GET(req: Request) {
   const auth = await authorizeRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
   const scheme = await resolveProjectScheme(req, auth.user);
-  const canSwitch = !SCOPED_POLICE_ROLES.includes(auth.user.role);
+  // Logins bound to a project (zone / sector, project admins) stay in it.
+  const canSwitch = auth.user.projectId == null && !SCOPED_POLICE_ROLES.includes(auth.user.role);
   const projects = canSwitch
     ? (await query<{ id: number; name: string; status: string }>(
         `SELECT id, name, status FROM projects ORDER BY (status = 'ONGOING') DESC, created_at DESC, id DESC`)).rows
@@ -32,6 +33,7 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   const auth = await authorizeRequest(req, ['ADMIN', 'PRINT_TEAM']);
   if (auth.errorResponse) return auth.errorResponse;
+  if (auth.user.projectId != null) return NextResponse.json({ error: 'This login works on its own project only.' }, { status: 403 });
   const body = await req.json().catch(() => null);
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id <= 0 || !(await findProjectRow(id))) {

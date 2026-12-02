@@ -199,15 +199,16 @@ export async function updateProject(id: number, input: ProjectDetailsInput, acto
 export async function setProjectStatus(id: number, status: ProjectStatus, actorEmail: string): Promise<ProjectInfo> {
   return withTransaction(async client => {
     const res = await client.query<ProjectRow>(
-      `UPDATE projects SET status = $2, completed_at = CASE WHEN $2 = 'COMPLETED' THEN NOW() ELSE NULL END,
+      `UPDATE projects SET status = $2::text, completed_at = CASE WHEN $2::text = 'COMPLETED' THEN NOW() ELSE NULL END,
               updated_at = NOW(), scheme_version = scheme_version + 1
         WHERE id = $1 RETURNING ${PROJECT_COLUMNS}`, [id, status]);
     if (!res.rows[0]) throw new ProjectError('Project not found.');
     if (status === 'COMPLETED') {
-      // Sign out the project's zone / sector / print logins now; findSessionUser refuses them from here on.
+      // Sign out the project's logins (zone / sector, police print, project admins) now; findSessionUser refuses
+      // them from here on.
       await client.query(
         `DELETE FROM app_sessions WHERE user_id IN (SELECT id FROM app_users WHERE project_id = $1
-           AND role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER'))`, [id]);
+           AND role IN ('POLICE_PRINT', 'BANDOBAST_OFFICER', 'ADMIN'))`, [id]);
     }
     schemeCache.delete(id);
     await audit(status === 'COMPLETED' ? 'PROJECT_COMPLETED' : 'PROJECT_REOPENED', actorEmail, id,

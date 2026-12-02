@@ -17,12 +17,15 @@ export const AuditLogDrawer: React.FC<AuditLogDrawerProps> = ({ isOpen, onClose 
   const [logs, setLogs] = useState<AuditLogEntity[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [allProjects, setAllProjects] = useState(false);
+  const [canSeeAll, setCanSeeAll] = useState(false);
 
-  const fetchLogs = async () => {
+  const fetchLogs = async (all = allProjects) => {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/audit-logs?limit=40');
+      const res = await fetch(`/api/audit-logs?limit=40${all ? '&scope=all' : ''}`, { cache: 'no-store' });
+      setCanSeeAll(res.headers.get('X-Audit-Can-See-All') === '1');
       if (!res.ok) throw new Error('Unable to load audit records. Please try again.');
       if (res.ok) {
         const data = await res.json();
@@ -86,7 +89,7 @@ export const AuditLogDrawer: React.FC<AuditLogDrawerProps> = ({ isOpen, onClose 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={fetchLogs}
+              onClick={() => fetchLogs()}
               className="p-1.5 rounded-full hover:bg-white/10 text-white transition"
               title="Refresh logs"
             >
@@ -103,10 +106,20 @@ export const AuditLogDrawer: React.FC<AuditLogDrawerProps> = ({ isOpen, onClose 
           </div>
         </div>
 
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
+          <span>{allProjects ? 'Every project, plus sign-ins and accounts' : canSeeAll ? 'This project, plus sign-ins, accounts and campus' : 'This project'}</span>
+          {canSeeAll && (
+            <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+              <input type="checkbox" checked={allProjects} onChange={event => { setAllProjects(event.target.checked); void fetchLogs(event.target.checked); }} />
+              All projects
+            </label>
+          )}
+        </div>
+
         {/* Logs List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {loading || error ? (
-            <CollectionFeedback loading={loading} error={error} onRetry={fetchLogs} />
+            <CollectionFeedback loading={loading} error={error} onRetry={() => fetchLogs()} />
           ) : logs.length === 0 ? (
             <div className="text-center py-12 text-xs text-slate-400">
               No audit records found yet.

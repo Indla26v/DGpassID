@@ -13,9 +13,16 @@ export interface UserEntity {
   role: UserRole;
   officeId: OfficeId | null;
   policePrintScope?: PolicePrintScope[];
-  /** Project a scoped police login belongs to (null for admins and campus roles). */
+  /** Project the login belongs to (zone / sector logins and project admins); null for the SP and campus roles. */
   projectId?: number | null;
   projectName?: string | null;
+  /** Access window (dates, YYYY-MM-DD, inclusive, India time); null = no limit. */
+  accessFrom?: string | null;
+  accessTo?: string | null;
+  /** Sign-in only: the project's status and whether the access dates are open. */
+  projectStatus?: string | null;
+  accessNotStarted?: boolean;
+  accessEnded?: boolean;
   /** Latest sign-in (account lists only). */
   lastSignIn?: string | null;
   password_hash?: string;
@@ -30,6 +37,8 @@ export interface SessionUser {
   role: UserRole;
   officeId: OfficeId | null;
   policePrintScope?: PolicePrintScope[];
-  /** Project a scoped police login belongs to (null for admins and campus roles). */
+  /** Project the login belongs to (zone / sector logins and project admins); null for the SP and campus roles. */
   projectId?: number | null;
+  /** Last day of access (YYYY-MM-DD) for time-limited logins. */
+  accessTo?: string | null;
 }

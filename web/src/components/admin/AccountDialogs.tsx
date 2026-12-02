@@ -10,6 +10,7 @@ import type { UserRole } from '@/core/domain/entities/user.entity';
 import type { PolicePrintScope } from '@/core/domain/police-print-scope';
 import { OfficePicker } from './OfficePicker';
 import { PolicePrintScopePicker } from './PolicePrintScopePicker';
+import { DatePicker } from '../common/DatePicker';
 
 /** 12-character password with upper, lower, digit and symbol; ambiguous characters (0/O, 1/l/I) left out. */
 const PASSWORD_SETS = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '@#$%&*?!'];
@@ -52,7 +53,19 @@ export interface AccountRecord {
   officeId: OfficeId | null;
   projectId?: number | null;
   projectName?: string | null;
+  /** Access dates (YYYY-MM-DD, inclusive); null = no limit. */
+  accessFrom?: string | null;
+  accessTo?: string | null;
   lastSignIn?: string | null;
+}
+
+/** Where a time-limited login stands today: not started, open until a date, or ended. */
+export function accessState(account: Pick<AccountRecord, 'accessFrom' | 'accessTo'>, today: string): { label: string; tone: 'wait' | 'open' | 'ended' } | null {
+  const dmy = (iso: string) => iso.split('-').reverse().join('-');
+  if (account.accessTo && account.accessTo < today) return { label: `Expired ${dmy(account.accessTo)}`, tone: 'ended' };
+  if (account.accessFrom && account.accessFrom > today) return { label: `Starts ${dmy(account.accessFrom)}`, tone: 'wait' };
+  if (account.accessTo) return { label: `Until ${dmy(account.accessTo)}`, tone: 'open' };
+  return null;
 }
 
 function Modal({ title, subtitle, onClose, busy, children, footer, onSubmit, wide }: {
@@ -302,3 +315,51 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
 }
 
 export { ActionsMenu, type MenuItem } from '../common/ActionsMenu';
+
+/** SP: the days a project login may be used (it is signed out at once when the new dates exclude today). */
+export function AccessDialog({ account, defaults, onClose, onSaved }: {
+  account: AccountRecord; defaults: { from: string | null; to: string | null }; onClose: () => void; onSaved: (message: string) => void;
+}) {
+  const [from, setFrom] = useState(account.accessFrom ?? '');
+  const [to, setTo] = useState(account.accessTo ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await send('PATCH', '/api/users', { id: account.id, action: 'access', accessFrom: from, accessTo: to });
+      onSaved(from || to ? `${account.name} can sign in ${from ? `from ${from.split('-').reverse().join('-')}` : ''}${to ? ` until the end of ${to.split('-').reverse().join('-')}` : ''}.` : `${account.name}'s access has no date limit now.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the access dates.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={account.name} subtitle="Access dates" onClose={onClose} busy={busy} onSubmit={() => void save()}
+      footer={<>
+        <PillButton type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</PillButton>
+        <PillButton type="submit" variant="crimson" disabled={busy}>{busy ? 'Saving…' : 'Save access'}</PillButton>
+      </>}>
+      <p className="text-sm text-slate-600">
+        The login works from the start of the first day to the end of the last day (India time), and stops on its own after that.
+        Leave a date empty for no limit on that side.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="text-xs font-medium text-slate-600">First day
+          <div className="mt-1.5"><DatePicker ariaLabel="First day of access" value={from} max={to || undefined} onChange={setFrom} /></div>
+        </div>
+        <div className="text-xs font-medium text-slate-600">Last day
+          <div className="mt-1.5"><DatePicker ariaLabel="Last day of access" value={to} min={from || undefined} onChange={setTo} /></div>
+        </div>
+      </div>
+      {(defaults.from || defaults.to) && (
+        <PillButton type="button" size="sm" variant="ghost" onClick={() => { setFrom(defaults.from ?? ''); setTo(defaults.to ?? ''); }}>
+          Use the project&rsquo;s dates
+        </PillButton>
+      )}
+      {error && <p role="alert" className="text-sm font-semibold text-rose-700">{error}</p>}
+    </Modal>
+  );
+}
