@@ -266,58 +266,107 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
                   );
                 })}
               </dl>
-              <div className="operations-panel overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <caption className="sr-only">Registered and printed per day</caption>
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
-                    <tr>
-                      <th scope="col" rowSpan={2} className="py-2 pl-3 align-bottom font-medium">Day</th>
-                      {tableGroups.map(group => (
-                        <th key={group.key} scope="colgroup" colSpan={2} className={`border-l border-slate-200 px-2 pt-2 text-center font-semibold ${group.key === 'combined' ? 'text-[#0B2545]' : ''}`}>
-                          {group.key === 'combined' ? 'Total' : group.label}
-                        </th>
-                      ))}
-                    </tr>
-                    <tr>
-                      {tableGroups.flatMap(group => [
-                        <th key={`${group.key}-r`} scope="col" className="border-l border-slate-200 px-2 pb-2 text-right font-medium">Registered</th>,
-                        <th key={`${group.key}-p`} scope="col" className="px-2 pb-2 text-right font-medium">Printed</th>,
-                      ])}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {activeDays.map(({ row, i }) => (
-                      <tr key={row.day}>
-                        <th scope="row" className="whitespace-nowrap py-2 pl-3 font-medium">{dayName(row.day)}</th>
-                        {tableGroups.flatMap(group => {
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                  <h4 className="text-sm font-semibold text-[#0B2545]">Day by day</h4>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                    {activeDays.length.toLocaleString()} day{activeDays.length === 1 ? '' : 's'} with activity
+                  </span>
+                </div>
+
+                {/* Phones: one card per day. */}
+                <ul className="divide-y divide-slate-100 md:hidden">
+                  {activeDays.map(({ row, i }) => (
+                    <li key={row.day} className="px-4 py-3">
+                      <div className="mb-2 flex items-baseline justify-between gap-2">
+                        <span className="text-sm font-semibold text-[#0B2545]">{dayName(row.day)}</span>
+                        <span className="text-xs text-slate-600">
+                          <span className="font-semibold tabular-nums text-[#0B2545]">{row.registered.toLocaleString()}</span> registered ·{' '}
+                          <span className="font-semibold tabular-nums text-blue-700">{row.printed.toLocaleString()}</span> printed
+                        </span>
+                      </div>
+                      <dl className="grid grid-cols-3 gap-1.5">
+                        {tableGroups.filter(group => group.key !== 'combined').map(group => {
                           const cell = group.rows?.[i];
-                          const strong = group.key === 'combined' ? 'font-semibold text-[#0B2545]' : '';
-                          return [
-                            <td key={`${group.key}-r`} className={`border-l border-slate-100 px-2 py-2 text-right tabular-nums ${strong}`}>{cell?.registered ? cell.registered.toLocaleString() : '–'}</td>,
-                            <td key={`${group.key}-p`} className={`px-2 py-2 text-right tabular-nums ${strong}`}>{cell?.printed ? cell.printed.toLocaleString() : '–'}</td>,
-                          ];
+                          return (
+                            <div key={group.key} className="rounded-xl bg-slate-50 px-2 py-1.5">
+                              <dt className="truncate text-[11px] font-medium text-slate-600">{({ police: 'Police', departments: 'Other depts', campus: 'Campus' } as Record<string, string>)[group.key] ?? group.label}</dt>
+                              <dd className="text-xs tabular-nums text-slate-800">
+                                <span className="font-semibold">{(cell?.registered ?? 0).toLocaleString()}</span>
+                                <span className="text-slate-400"> / </span>
+                                <span className="font-semibold text-blue-700">{(cell?.printed ?? 0).toLocaleString()}</span>
+                              </dd>
+                            </div>
+                          );
                         })}
-                      </tr>
-                    ))}
-                    {!activeDays.length && (
-                      <tr><td colSpan={1 + tableGroups.length * 2} className="py-4 text-center text-slate-600">{loading || !dailyCharts ? 'Loading…' : 'Nothing registered or printed in these dates.'}</td></tr>
-                    )}
-                  </tbody>
-                  {activeDays.length > 1 && (
-                    <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold text-[#0B2545]">
-                      <tr>
-                        <th scope="row" className="py-2 pl-3">Total</th>
-                        {tableGroups.flatMap(group => {
-                          const total = sum(group.rows);
-                          return [
-                            <td key={`${group.key}-r`} className="border-l border-slate-200 px-2 py-2 text-right tabular-nums">{total.registered.toLocaleString()}</td>,
-                            <td key={`${group.key}-p`} className="px-2 py-2 text-right tabular-nums">{total.printed.toLocaleString()}</td>,
-                          ];
-                        })}
-                      </tr>
-                    </tfoot>
+                      </dl>
+                    </li>
+                  ))}
+                  {!activeDays.length && (
+                    <li className="px-4 py-6 text-center text-sm text-slate-600">{loading || !dailyCharts ? 'Loading…' : 'Nothing registered or printed in these dates.'}</li>
                   )}
-                </table>
+                  {activeDays.length > 0 && <li className="px-4 py-2 text-[11px] text-slate-500">Each box: registered / <span className="text-blue-700">printed</span></li>}
+                </ul>
+
+                {/* Tablets and desktops: the full table. */}
+                <div className="hidden max-h-[28rem] overflow-auto md:block">
+                  <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                    <caption className="sr-only">Registered and printed per day</caption>
+                    <thead className="sticky top-0 z-10 bg-white/95 text-xs backdrop-blur">
+                      <tr>
+                        <th scope="col" rowSpan={2} className="sticky left-0 z-10 border-b border-slate-200 bg-white px-4 py-2 align-bottom font-semibold uppercase tracking-wide text-slate-500">Day</th>
+                        {tableGroups.map(group => (
+                          <th key={group.key} scope="colgroup" colSpan={2}
+                            className={`px-3 pb-1 pt-3 text-center font-semibold ${group.key === 'combined' ? 'bg-[#0B2545]/[0.04] text-[#0B2545]' : 'text-slate-700'}`}>
+                            {group.key === 'combined' ? 'Total' : group.label}
+                          </th>
+                        ))}
+                      </tr>
+                      <tr>
+                        {tableGroups.flatMap(group => {
+                          const tint = group.key === 'combined' ? 'bg-[#0B2545]/[0.04]' : '';
+                          return [
+                            <th key={`${group.key}-r`} scope="col" className={`border-b border-slate-200 px-3 pb-2 text-right text-[11px] font-medium uppercase tracking-wide text-slate-500 ${tint}`}>Registered</th>,
+                            <th key={`${group.key}-p`} scope="col" className={`border-b border-slate-200 px-3 pb-2 text-right text-[11px] font-medium uppercase tracking-wide text-blue-700/80 ${tint}`}>Printed</th>,
+                          ];
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody className="text-slate-700">
+                      {activeDays.map(({ row, i }) => (
+                        <tr key={row.day} className="group transition-colors hover:bg-sky-50/60">
+                          <th scope="row" className="sticky left-0 whitespace-nowrap border-b border-slate-100 bg-white px-4 py-2.5 font-medium text-[#0B2545] group-hover:bg-sky-50">{dayName(row.day)}</th>
+                          {tableGroups.flatMap(group => {
+                            const cell = group.rows?.[i];
+                            const total = group.key === 'combined';
+                            const base = `border-b border-slate-100 px-3 py-2.5 text-right tabular-nums ${total ? 'bg-[#0B2545]/[0.04] font-semibold' : ''}`;
+                            return [
+                              <td key={`${group.key}-r`} className={`${base} ${total ? 'text-[#0B2545]' : ''}`}>{cell?.registered ? cell.registered.toLocaleString() : <span className="text-slate-300">—</span>}</td>,
+                              <td key={`${group.key}-p`} className={`${base} text-blue-700`}>{cell?.printed ? cell.printed.toLocaleString() : <span className="text-slate-300">—</span>}</td>,
+                            ];
+                          })}
+                        </tr>
+                      ))}
+                      {!activeDays.length && (
+                        <tr><td colSpan={1 + tableGroups.length * 2} className="px-4 py-8 text-center text-slate-600">{loading || !dailyCharts ? 'Loading…' : 'Nothing registered or printed in these dates.'}</td></tr>
+                      )}
+                    </tbody>
+                    {activeDays.length > 1 && (
+                      <tfoot className="sticky bottom-0 bg-slate-50/95 font-semibold text-[#0B2545] backdrop-blur">
+                        <tr>
+                          <th scope="row" className="sticky left-0 border-t border-slate-200 bg-slate-50 px-4 py-2.5">Total</th>
+                          {tableGroups.flatMap(group => {
+                            const total = sum(group.rows);
+                            return [
+                              <td key={`${group.key}-r`} className="border-t border-slate-200 px-3 py-2.5 text-right tabular-nums">{total.registered.toLocaleString()}</td>,
+                              <td key={`${group.key}-p`} className="border-t border-slate-200 px-3 py-2.5 text-right tabular-nums text-blue-700">{total.printed.toLocaleString()}</td>,
+                            ];
+                          })}
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
               </div>
             </>
           );
