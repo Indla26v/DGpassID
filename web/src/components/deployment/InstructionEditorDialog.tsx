@@ -15,6 +15,7 @@ import { defaultSignatoryDesignation } from '@/core/domain/duty-passport';
 import type { DutyInstruction } from '@/modules/deployment/instructions.repository';
 import { PassportPreview } from './PassportPreview';
 import { ClockTimePicker } from '../common/ClockTimePicker';
+import { DatePicker } from '../common/DatePicker';
 
 type Zone = (ReturnType<typeof policeZones>)[number];
 const zoneLabel = (zone: Zone) => `Zone ${zone.number}: ${zone.name}`;
@@ -253,14 +254,14 @@ export function InstructionEditorDialog({ instruction, onClose, onSaved, scope }
 
             <Step number={2} title="Duty period and passport details" description="Printed in the passport header." done={Boolean(passport.duty_from)}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block space-y-1">
+                <div className="block space-y-1">
                   <span className={label}>Duty from</span>
-                  <input type="date" value={passport.duty_from} onChange={event => setPassportField('duty_from', event.target.value)} className={field} />
-                </label>
-                <label className="block space-y-1">
+                  <DatePicker ariaLabel="Duty from" value={passport.duty_from} max={passport.duty_to || undefined} onChange={value => setPassportField('duty_from', value)} />
+                </div>
+                <div className="block space-y-1">
                   <span className={label}>Duty to</span>
-                  <input type="date" value={passport.duty_to} min={passport.duty_from || undefined} onChange={event => setPassportField('duty_to', event.target.value)} className={field} />
-                </label>
+                  <DatePicker ariaLabel="Duty to" value={passport.duty_to} min={passport.duty_from || undefined} onChange={value => setPassportField('duty_to', value)} />
+                </div>
               </div>
             </Step>
 
@@ -291,7 +292,7 @@ export function InstructionEditorDialog({ instruction, onClose, onSaved, scope }
                       </span>
                     </div>
                     <div className="mt-2 grid gap-2 pl-8 sm:grid-cols-[10rem_7.5rem_minmax(0,1fr)]">
-                      <input aria-label={`Row ${index + 1} date`} type="date" value={entry.date} onChange={event => update(index, 'date', event.target.value)} className={field} />
+                      <DatePicker ariaLabel={`Row ${index + 1} date`} value={entry.date} onChange={value => update(index, 'date', value)} />
                       <ClockTimePicker ariaLabel={`Row ${index + 1} time`} value={entry.time} onChange={time => update(index, 'time', time)} />
                       <input aria-label={`Row ${index + 1} place`} value={entry.place} onChange={event => update(index, 'place', event.target.value)} list="instruction-places"
                         placeholder="Place" maxLength={300} className={field} />

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ChevronRight, FileSpreadsheet, Info, Plus, Trash2, Upload, X } from 'lucide-react';
 import { PillButton } from '../common/PillButton';
 import { useDialog } from '../common/useDialog';
@@ -17,6 +17,8 @@ interface Props {
   projectName: string;
   /** The project already has a scheme (this upload replaces it). */
   replacing: boolean;
+  /** upload: read a workbook first; blank: build by hand from an empty zone; current: edit the saved scheme. */
+  start?: 'upload' | 'blank' | 'current';
   onClose: () => void;
   onSaved: (impact: SchemeImpact) => void;
 }
@@ -25,17 +27,41 @@ type Step = 'upload' | 'review' | 'confirm';
 
 const SHORT: Record<SchemeRankColumn, string> = { SP: 'SP', 'Addl. SP': 'ASP', DSP: 'DSP', CI: 'CI', SI: 'SI', 'ASI/HC': 'ASI/HC', PC: 'PC', WPC: 'WPC', HG: 'HG' };
 
-/** Upload a scheme workbook, review and correct what was read, check the effect on postings, then save. */
-export function SchemeReview({ projectId, projectName, replacing, onClose, onSaved }: Props) {
+const BLANK: SchemeDraft = { zones: [{ number: 1, name: 'Zone 1', subtitle: '', sectors: [{ number: 1, name: 'Sector 1', points: [], subSectors: [] }] }], warnings: [] };
+
+/**
+ * Build or correct a scheme: read a workbook, start from an empty zone, or open the saved scheme; then check the
+ * effect on postings and save.
+ */
+export function SchemeReview({ projectId, projectName, replacing, start = 'upload', onClose, onSaved }: Props) {
   const dialogRef = useDialog(true, onClose);
-  const [step, setStep] = useState<Step>('upload');
-  const [draft, setDraft] = useState<SchemeDraft | null>(null);
-  const [fileName, setFileName] = useState('');
+  const [step, setStep] = useState<Step>(start === 'upload' ? 'upload' : 'review');
+  const [draft, setDraft] = useState<SchemeDraft | null>(start === 'blank' ? structuredClone(BLANK) : null);
+  const [fileName, setFileName] = useState(start === 'blank' ? 'Built by hand' : start === 'current' ? 'Edited scheme' : '');
+  const [loading, setLoading] = useState(start === 'current');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [impact, setImpact] = useState<SchemeImpact | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<Set<string>>(new Set(start === 'blank' ? ['z0', 'z0s0'] : []));
   const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (start !== 'current') return;
+    let live = true;
+    (async () => {
+      try {
+        const response = await fetch(`/api/projects/${projectId}/scheme`, { cache: 'no-store' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not load the scheme.');
+        if (live) setDraft(data.draft);
+      } catch (err) {
+        if (live) setError(err instanceof Error ? err.message : 'Could not load the scheme.');
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [projectId, start]);
 
   const problems = useMemo(() => (draft ? validateDraft(draft) : []), [draft]);
   const totals = useMemo(() => draft?.zones.map(zone => requirementSum(zoneRequirement(zone))) ?? [], [draft]);
@@ -105,7 +131,9 @@ export function SchemeReview({ projectId, projectName, replacing, onClose, onSav
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
           <div className="min-w-0">
             <h2 id="scheme-review-title" className="text-lg font-bold text-slate-900">
-              {step === 'upload' ? 'Upload bandobast scheme' : step === 'review' ? 'Review the scheme' : 'Check and save'}
+              {step === 'upload' ? 'Upload bandobast scheme'
+                : step === 'review' ? (start === 'blank' ? 'Build the scheme' : start === 'current' ? 'Edit the scheme' : 'Review the scheme')
+                  : 'Check and save'}
             </h2>
             <p className="truncate text-sm text-slate-600">{projectName}{fileName ? ` · ${fileName}` : ''}</p>
           </div>
@@ -116,6 +144,13 @@ export function SchemeReview({ projectId, projectName, replacing, onClose, onSav
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{error}</p>}
+          {loading && <p className="py-10 text-center text-sm text-slate-500">Loading the scheme…</p>}
+          {step === 'review' && start === 'blank' && (
+            <p className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
+              Add zones, sectors and sub-sectors, then either list duty points with their rank-wise strength, or set a
+              sector&rsquo;s strength directly when the points are not known yet.
+            </p>
+          )}
 
           {step === 'upload' && (
             <div className="mx-auto max-w-xl space-y-4 py-6 text-center">
@@ -208,10 +243,9 @@ export function SchemeReview({ projectId, projectName, replacing, onClose, onSav
                         </div>
                         {open.has(key) && (
                           <div className="space-y-3 border-t border-slate-100 px-3 py-3">
-                            {zone.subtitle !== undefined && (
-                              <input value={zone.subtitle} aria-label="Zone subtitle" placeholder="Subtitle" onChange={e => update(d => { d.zones[zi].subtitle = e.target.value; })}
-                                className="w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-600" />
-                            )}
+                            <input value={zone.subtitle ?? ''} aria-label="Zone subtitle" placeholder="Subtitle (optional), e.g. ICI & SV Alumni Guest Houses"
+                              onChange={e => update(d => { d.zones[zi].subtitle = e.target.value; })}
+                              className="w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-600" />
                             {zone.sectors.map((sector, si) => (
                               <SectorEditor key={`${key}s${si}`} sector={sector} zoneIndex={zi} sectorIndex={si}
                                 places={zone.sectors.flatMap((item, index) => [
@@ -233,7 +267,9 @@ export function SchemeReview({ projectId, projectName, replacing, onClose, onSav
                   <PillButton type="button" size="sm" variant="outline" icon={<Plus className="size-3.5" aria-hidden="true" />}
                     onClick={() => update(d => {
                       const next = Math.max(0, ...d.zones.map(item => item.number)) + 1;
-                      d.zones.push({ number: next, name: `Zone ${next}`, sectors: [{ number: 1, name: 'Sector 1', points: [], subSectors: [] }] });
+                      d.zones.push({ number: next, name: `Zone ${next}`, subtitle: '', sectors: [{ number: 1, name: 'Sector 1', points: [], subSectors: [] }] });
+                      const index = d.zones.length - 1;
+                      setOpen(current => new Set([...current, `z${index}`, `z${index}s0`]));
                     })}>Add zone</PillButton>
                 </div>
               )}
@@ -243,8 +279,9 @@ export function SchemeReview({ projectId, projectName, replacing, onClose, onSav
 
         {step !== 'upload' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
-            <PillButton type="button" variant="ghost" disabled={busy} onClick={() => (step === 'confirm' ? setStep('review') : setStep('upload'))}>
-              {step === 'confirm' ? 'Back to review' : 'Choose another file'}
+            <PillButton type="button" variant="ghost" disabled={busy}
+              onClick={() => (step === 'confirm' ? setStep('review') : start === 'upload' ? setStep('upload') : onClose())}>
+              {step === 'confirm' ? 'Back to review' : start === 'upload' ? 'Choose another file' : 'Cancel'}
             </PillButton>
             {step === 'review' ? (
               <PillButton type="button" variant="primary" disabled={busy || problems.length > 0} onClick={() => void submit(true)}>
@@ -319,9 +356,8 @@ function SectorEditor({ sector, zoneIndex: zi, sectorIndex: si, places, open, to
       </div>
       {open.has(key) && (
         <div className="space-y-3 border-t border-slate-200 bg-white px-2 py-2">
-          {sector.requirementOverride && (
-            <p className="text-xs text-slate-600">Strength from the abstract (no duty points): {RANKS.filter(r => sector.requirementOverride?.[r]).map(r => `${SHORT[r]} ${sector.requirementOverride?.[r]}`).join(', ')}</p>
-          )}
+          <StrengthRow label={`Sector ${sector.number}`} value={sector.requirementOverride}
+            onChange={value => update(d => { if (value) at(d).requirementOverride = value; else delete at(d).requirementOverride; })} />
           <PointTable points={sector.points} places={places} here={{ sector: si, sub: -1 }}
             onChange={change => update(d => change(at(d).points))}
             onMove={(index, to) => update(d => movePoint(d, zi, { sector: si, sub: -1 }, index, to))} />
@@ -336,7 +372,12 @@ function SectorEditor({ sector, zoneIndex: zi, sectorIndex: si, places, open, to
                   <Trash2 className="size-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="p-2">
+              <div className="space-y-2 p-2">
+                <StrengthRow label={sub.name} value={sub.requirementOverride}
+                  onChange={value => update(d => {
+                    const target = at(d).subSectors[subIndex];
+                    if (value) target.requirementOverride = value; else delete target.requirementOverride;
+                  })} />
                 <PointTable points={sub.points} places={places} here={{ sector: si, sub: subIndex }}
                   onChange={change => update(d => change(at(d).subSectors[subIndex].points))}
                   onMove={(index, to) => update(d => movePoint(d, zi, { sector: si, sub: subIndex }, index, to))} />
@@ -350,6 +391,46 @@ function SectorEditor({ sector, zoneIndex: zi, sectorIndex: si, places, open, to
             })}>Add sub-sector</PillButton>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Strength set directly on a sector or sub-sector (instead of adding up its duty points), e.g. when the points are
+ * not known yet. Hidden behind a button until used.
+ */
+function StrengthRow({ label, value, onChange }: { label: string; value?: RankRequirement; onChange: (value: RankRequirement | undefined) => void }) {
+  if (!value) {
+    return (
+      <button type="button" onClick={() => onChange({})}
+        className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+        <Plus className="size-3.5" aria-hidden="true" /> Set strength directly (without duty points)
+      </button>
+    );
+  }
+  const set = (rank: SchemeRankColumn, raw: string) => {
+    const n = Math.max(0, Math.floor(Number(raw) || 0));
+    const next: RankRequirement = { ...value };
+    if (n) next[rank] = n; else delete next[rank];
+    onChange(next);
+  };
+  return (
+    <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-2">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-sky-900">Strength set directly · used instead of the duty points total</p>
+        <button type="button" onClick={() => onChange(undefined)} className="rounded px-1.5 py-0.5 text-xs font-semibold text-red-700 hover:bg-red-50">Remove</button>
+      </div>
+      <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
+        {RANKS.map(rank => (
+          <label key={rank} className="text-center text-[11px] font-semibold text-slate-600">
+            {SHORT[rank]}
+            <input type="number" min={0} inputMode="numeric" value={value[rank] ?? ''} aria-label={`${label} ${rank} strength`}
+              onChange={e => set(rank, e.target.value)}
+              className="mt-0.5 w-full rounded border border-slate-200 bg-white px-1 py-0.5 text-center text-xs text-slate-900" />
+          </label>
+        ))}
+        <div className="text-center text-[11px] font-semibold text-slate-600">Total<p className="mt-1 text-sm font-extrabold text-slate-900">{requirementSum(value)}</p></div>
+      </div>
     </div>
   );
 }

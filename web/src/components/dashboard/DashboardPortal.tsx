@@ -15,6 +15,7 @@ import {
   Layers,
 } from 'lucide-react';
 import type { ActivePortal } from '../common/Navbar';
+import { DatePicker } from '../common/DatePicker';
 
 interface PoliceStats {
   total: number;
@@ -220,14 +221,14 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
                 );
               })}
             </div>
-            <label className="flex items-center gap-1 text-slate-700">From
-              <input type="date" value={rangeFrom} max={rangeTo} onChange={event => setRange(current => ({ ...current, from: event.target.value }))}
-                className="operations-input h-8 px-2 text-xs" />
-            </label>
-            <label className="flex items-center gap-1 text-slate-700">To
-              <input type="date" value={rangeTo} min={rangeFrom} max={today} onChange={event => setRange(current => ({ ...current, to: event.target.value }))}
-                className="operations-input h-8 px-2 text-xs" />
-            </label>
+            <div className="flex items-center gap-1 text-slate-700">From
+              <DatePicker ariaLabel="From date" value={rangeFrom} max={rangeTo || today} onChange={from => setRange(current => ({ ...current, from }))}
+                className="h-8 w-32 px-2 text-xs" />
+            </div>
+            <div className="flex items-center gap-1 text-slate-700">To
+              <DatePicker ariaLabel="To date" value={rangeTo} min={rangeFrom || undefined} max={today} onChange={to => setRange(current => ({ ...current, to }))}
+                className="h-8 w-32 px-2 text-xs" />
+            </div>
           </div>
         </div>
         <div className="grid gap-3 lg:grid-cols-2">

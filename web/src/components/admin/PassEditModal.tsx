@@ -18,6 +18,7 @@ import { getDefaultGate, SECURITY_ZONES, type SecurityZoneKey } from '@/core/dom
 import { getPassValidFrom, getPassValidTo, hasReversedPassValidity, PASS_VALIDITY_ORDER_ERROR } from '@/core/domain/pass-validity';
 import { X, Save, Plus, Camera, CheckCircle, Upload } from 'lucide-react';
 import { CameraCaptureModal } from '../common/CameraCaptureModal';
+import { DatePicker } from '../common/DatePicker';
 
 interface PassEditModalProps {
   pass: PassEntity | null;
@@ -316,14 +317,14 @@ const PassEditModalContent: React.FC<Omit<PassEditModalProps, 'pass'> & { pass: 
                 <section aria-labelledby="edit-validity" className="operations-panel space-y-2.5 p-3 sm:p-4">
                   <h3 id="edit-validity" className="text-sm font-semibold text-police-navy">Validity</h3>
                   <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
-                    <label className="min-w-0 text-xs font-semibold text-slate-700">
-                      Valid from
-                      <input type="date" value={validFrom} onInput={event => setValidFrom(event.currentTarget.value)} className="operations-input mt-1 px-3.5 font-normal" />
-                    </label>
-                    <label className="min-w-0 text-xs font-semibold text-slate-700">
-                      Valid to
-                      <input type="date" value={validTo} onInput={event => setValidTo(event.currentTarget.value)} className="operations-input mt-1 px-3.5 font-normal" />
-                    </label>
+                    <div className="min-w-0 space-y-1 text-xs font-semibold text-slate-700">
+                      <span>Valid from</span>
+                      <DatePicker ariaLabel="Valid from" value={validFrom} max={validTo || undefined} onChange={setValidFrom} className="font-normal" />
+                    </div>
+                    <div className="min-w-0 space-y-1 text-xs font-semibold text-slate-700">
+                      <span>Valid to</span>
+                      <DatePicker ariaLabel="Valid to" value={validTo} min={validFrom || undefined} onChange={setValidTo} className="font-normal" />
+                    </div>
                   </div>
                   <p className="text-xs text-slate-600">Clear a date to use the print date or the default expiry.</p>
                 </section>

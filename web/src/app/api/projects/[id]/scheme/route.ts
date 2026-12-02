@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/lib/auth/session-helper';
 import { managesAccounts } from '@/core/domain/offices';
 import { findProjectRow, ProjectError } from '@/modules/projects/projects.repository';
-import { saveScheme } from '@/modules/projects/scheme-save';
+import { loadSchemeDraft, saveScheme } from '@/modules/projects/scheme-save';
 import { SCHEME_RANK_COLUMNS, type RankRequirement } from '@/core/domain/scheme';
 import type { SchemeDraft, SchemePointDraft, SchemeSectorDraft, SchemeZoneDraft } from '@/lib/scheme-import/scheme-tree';
 
@@ -34,11 +34,24 @@ function draftFrom(body: unknown): SchemeDraft | null {
         number: int(sector?.number), name: text(sector?.name, 250),
         points: pointsOf(sector?.points),
         subSectors: (Array.isArray(sector?.subSectors) ? sector.subSectors.slice(0, 60) : [])
-          .map((sub: Record<string, unknown>) => ({ name: text(sub?.name, 250), points: pointsOf(sub?.points) })),
+          .map((sub: Record<string, unknown>) => ({
+            name: text(sub?.name, 250), points: pointsOf(sub?.points),
+            ...(sub?.requirementOverride ? { requirementOverride: requirementOf(sub.requirementOverride) } : {}),
+          })),
         ...(sector?.requirementOverride ? { requirementOverride: requirementOf(sector.requirementOverride) } : {}),
       })),
     })),
   };
+}
+
+/** SP: the project's saved scheme as an editable draft (for editing it by hand). */
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await authorizeRequest(req, ['ADMIN']);
+  if (auth.errorResponse) return auth.errorResponse;
+  if (!managesAccounts(auth.user)) return NextResponse.json({ error: 'Only the SP can manage projects.' }, { status: 403 });
+  const id = Number((await params).id);
+  if (!Number.isInteger(id) || id <= 0 || !(await findProjectRow(id))) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+  return NextResponse.json({ draft: await loadSchemeDraft(id) }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 /**

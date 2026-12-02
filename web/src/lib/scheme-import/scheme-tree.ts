@@ -17,6 +17,8 @@ export interface SchemeSubSectorDraft {
   points: SchemePointDraft[];
   /** Total row of the sheet, when it had one (for checking the sum). */
   sheetTotal?: RankRequirement;
+  /** Strength given directly instead of adding up duty points (e.g. a sub-sector with no points yet). */
+  requirementOverride?: RankRequirement;
 }
 
 export interface SchemeSectorDraft {
@@ -73,7 +75,8 @@ export function sameRequirement(a?: RankRequirement, b?: RankRequirement): boole
   return RANKS.every(rank => (a?.[rank] ?? 0) === (b?.[rank] ?? 0));
 }
 
-export const subSectorRequirement = (sub: SchemeSubSectorDraft) => addRequirements(...sub.points.map(point => point.requirement));
+export const subSectorRequirement = (sub: SchemeSubSectorDraft): RankRequirement =>
+  sub.requirementOverride ?? addRequirements(...sub.points.map(point => point.requirement));
 
 export const sectorRequirement = (sector: SchemeSectorDraft): RankRequirement =>
   sector.requirementOverride ?? addRequirements(

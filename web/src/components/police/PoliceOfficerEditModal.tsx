@@ -17,6 +17,7 @@ import { ASI_HC_RANKS, isArRank, normalizeRank, POLICE_RANKS } from '@/core/doma
 import { formatPhotoUrl } from '@/lib/identity-validation';
 import { readPolicePersonnelPhoto } from '@/lib/police-personnel-import';
 import { ShieldCheck, User, Camera, Upload, AlertCircle, Save, Trash2 } from 'lucide-react';
+import { DatePicker, todayIso } from '../common/DatePicker';
 
 const rankOptions = POLICE_RANKS.map((rank) => ({
   value: rank,
@@ -441,16 +442,16 @@ const PoliceOfficerEditModalContent: React.FC<
 
               {/* Date of birth (used for the ASI/HC old:young selection ratio) */}
               <div className="space-y-1">
-                <label htmlFor="officer-dob" className="block text-[11px] font-bold text-slate-700">
+                <span className="block text-[11px] font-bold text-slate-700">
                   Date of birth
-                </label>
-                <input
-                  id="officer-dob"
-                  type="date"
+                </span>
+                <DatePicker
+                  ariaLabel="Date of birth"
                   value={dateOfBirth}
-                  max={new Date().toISOString().slice(0, 10)}
-                  onChange={(e) => setDateOfBirth(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/60 focus:bg-white border border-slate-200 focus:border-[#0B2545] rounded-xl text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-[#0B2545] transition"
+                  min="1940-01-01"
+                  max={todayIso()}
+                  onChange={setDateOfBirth}
+                  className="bg-slate-50 text-xs font-semibold"
                 />
               </div>
 

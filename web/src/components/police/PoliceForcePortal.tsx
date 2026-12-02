@@ -74,7 +74,7 @@ interface PoliceStats {
 const SHOW_MESSAGES = false;
 const SHOW_SCAN = false;
 /** The Projects section is hidden for now; set to true to show it in the menu again. */
-const SHOW_PROJECTS = false;
+const SHOW_PROJECTS = true;
 
 const NO_COUNT_TILES: string[] = ['projects', 'dashboard', 'selection', 'points', 'incharges'];
 

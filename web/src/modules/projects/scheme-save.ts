@@ -10,10 +10,10 @@
  * dryRun reports these numbers without saving.
  */
 import type { PoolClient } from 'pg';
-import { withTransaction } from '@/infrastructure/db/pool';
-import type { RankRequirement } from '@/core/domain/scheme';
+import { query, withTransaction } from '@/infrastructure/db/pool';
+import { SCHEME_RANK_COLUMNS, type RankRequirement } from '@/core/domain/scheme';
 import {
-  requirementSum, sectorRequirement, subSectorLetter, subSectorRequirement, zoneRequirement, validateDraft, type SchemeDraft,
+  requirementSum, sameRequirement, sectorRequirement, subSectorLetter, subSectorRequirement, zoneRequirement, validateDraft, type SchemeDraft, type SchemeSectorDraft, type SchemeZoneDraft,
 } from '@/lib/scheme-import/scheme-tree';
 import { audit, bumpSchemeVersion, ProjectError } from './projects.repository';
 
@@ -270,4 +270,70 @@ async function rewriteJsonTargets(client: PoolClient, projectId: number, key: 'z
       WHERE project_id = $1 AND jsonb_typeof(police_print_scope) = 'array'
         AND EXISTS (SELECT 1 FROM jsonb_array_elements(police_print_scope) t WHERE t->>'${key}' = $2)`,
     [projectId, from, to]);
+}
+
+/** Keeps only the rank counts the scheme knows. */
+function storedRequirement(value: unknown): RankRequirement {
+  const out: RankRequirement = {};
+  if (!value || typeof value !== 'object') return out;
+  for (const rank of SCHEME_RANK_COLUMNS) {
+    const n = Number((value as Record<string, unknown>)[rank]);
+    if (Number.isInteger(n) && n > 0) out[rank] = n;
+  }
+  return out;
+}
+
+/**
+ * The project's saved scheme as a draft, so it can be edited by hand and saved again through saveScheme.
+ * A sector's or sub-sector's stored strength is kept as requirementOverride where it differs from its duty points
+ * (strength given without points), so opening and saving unchanged gives the same scheme.
+ */
+export async function loadSchemeDraft(projectId: number): Promise<SchemeDraft> {
+  const [zones, sectors, points] = await Promise.all([
+    query<{ number: number; name: string; subtitle: string | null }>(
+      'SELECT number, name, subtitle FROM project_zones WHERE project_id = $1 ORDER BY number', [projectId]),
+    query<{ zone_number: number; sector_number: string; sub_sector: string; name: string; requirement: unknown }>(
+      `SELECT zone_number, sector_number, sub_sector, name, requirement FROM project_sectors
+        WHERE project_id = $1 ORDER BY zone_number, sub_sector <> '', sort`, [projectId]),
+    query<{ zone_number: number; sector_number: string; sub_sector: string; name: string; requirement: unknown }>(
+      `SELECT zone_number, sector_number, sub_sector, name, requirement FROM project_duty_points
+        WHERE project_id = $1 ORDER BY zone_number, sector_number, sub_sector, sort`, [projectId]),
+  ]);
+  const draftZones = new Map<number, SchemeZoneDraft>();
+  for (const zone of zones.rows) {
+    draftZones.set(zone.number, { number: zone.number, name: zone.name, ...(zone.subtitle ? { subtitle: zone.subtitle } : {}), sectors: [] });
+  }
+  const sectorOf = new Map<string, SchemeSectorDraft>();
+  const stored = new Map<string, RankRequirement>();
+  const key = (zone: number, sector: string, sub = '') => `${zone}|${sector}|${sub}`;
+  for (const row of sectors.rows) {
+    const zone = draftZones.get(row.zone_number);
+    if (!zone) continue;
+    stored.set(key(row.zone_number, row.sector_number, row.sub_sector), storedRequirement(row.requirement));
+    if (!row.sub_sector) {
+      const sector: SchemeSectorDraft = { number: Number(/\d+/.exec(row.sector_number)?.[0] ?? 0), name: row.name, points: [], subSectors: [] };
+      zone.sectors.push(sector);
+      sectorOf.set(key(row.zone_number, row.sector_number), sector);
+    } else {
+      sectorOf.get(key(row.zone_number, row.sector_number))?.subSectors.push({ name: row.sub_sector, points: [] });
+    }
+  }
+  for (const row of points.rows) {
+    const sector = sectorOf.get(key(row.zone_number, row.sector_number));
+    if (!sector) continue;
+    const list = row.sub_sector ? sector.subSectors.find(sub => sub.name === row.sub_sector)?.points : sector.points;
+    list?.push({ name: row.name, requirement: storedRequirement(row.requirement) });
+  }
+  for (const zone of draftZones.values()) {
+    for (const sector of zone.sectors) {
+      const sectorKey = key(zone.number, sectorLabel(sector.number));
+      for (const sub of sector.subSectors) {
+        const want = stored.get(`${sectorKey}${sub.name}`) ?? {};
+        if (!sameRequirement(want, subSectorRequirement(sub))) sub.requirementOverride = want;
+      }
+      const want = stored.get(sectorKey) ?? {};
+      if (!sameRequirement(want, sectorRequirement(sector))) sector.requirementOverride = want;
+    }
+  }
+  return { zones: [...draftZones.values()], warnings: [] };
 }

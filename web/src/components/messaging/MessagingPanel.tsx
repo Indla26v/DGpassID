@@ -17,6 +17,7 @@ import {
 } from '@/modules/messaging/template';
 import type { CampaignSummary, MessageSettings } from '@/modules/messaging/messaging.repository';
 import { ClockTimePicker } from '../common/ClockTimePicker';
+import { DatePicker } from '../common/DatePicker';
 
 type Tab = 'message' | 'briefings' | 'send' | 'history';
 interface SmsState { dryRun: boolean; configured: boolean; provider: string; senderId: string; messageId: string }
@@ -368,7 +369,7 @@ export function MessagingPanel({ knownDistricts }: { knownDistricts: string[] })
                   });
                   const cells = (row: Briefing) => (
                     <>
-                      <td className="px-3 py-1.5"><input type="date" aria-label="Briefing date" className="operations-input px-3" value={row.briefing_date ?? ''} onChange={event => update(row, { briefing_date: event.target.value || null })} /></td>
+                      <td className="px-3 py-1.5"><DatePicker ariaLabel="Briefing date" value={row.briefing_date ?? ''} onChange={value => update(row, { briefing_date: value || null })} /></td>
                       <td className="px-3 py-1.5"><ClockTimePicker ariaLabel="Briefing time" value={row.briefing_time ?? ''} onChange={time => update(row, { briefing_time: time || null })} /></td>
                       <td className="min-w-[16rem] px-3 py-1.5"><input aria-label="Briefing venue" className="operations-input px-3" placeholder="Venue" value={row.venue ?? ''} onChange={event => update(row, { venue: event.target.value })} /></td>
                     </>
