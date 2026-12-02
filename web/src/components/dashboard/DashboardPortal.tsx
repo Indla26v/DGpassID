@@ -117,14 +117,11 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const dailyCharts = useMemo(() => {
     if (!daily) return null;
     const [from, to] = rangeFrom <= rangeTo ? [rangeFrom, rangeTo] : [rangeTo, rangeFrom];
-    // Up to 3 days: one point per hour; longer ranges: one per day.
-    const hourly = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 < 3;
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
-      .formatToParts(new Date()).reduce<Record<string, string>>((acc, part) => ({ ...acc, [part.type]: part.value }), {});
-    const now = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}`;
-    const police = fillSlots(daily.police, from, to, hourly, now);
-    const campus = fillSlots(daily.campus, from, to, hourly, now);
-    const departments = daily.departments ? fillSlots(daily.departments, from, to, hourly, now) : null;
+    // One bar pair per whole day (India time), whatever the range.
+    const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const police = fillSlots(daily.police, from, to, false, now);
+    const campus = fillSlots(daily.campus, from, to, false, now);
+    const departments = daily.departments ? fillSlots(daily.departments, from, to, false, now) : null;
     const combined = police.map((row, i) => ({
       day: row.day,
       registered: row.registered + campus[i].registered + (departments?.[i].registered ?? 0),
@@ -212,7 +209,7 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
 
       <section aria-labelledby="dashboard-daily" className="space-y-2">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <h3 id="dashboard-daily" className="text-base font-semibold text-[#0B2545]">Registered vs printed, {dailyCharts && dailyCharts.police[0]?.day.length > 10 ? 'per hour' : 'per day'}</h3>
+          <h3 id="dashboard-daily" className="text-base font-semibold text-[#0B2545]">Registered vs printed, per day</h3>
           <div role="group" aria-label="Dates shown in the charts" className="flex flex-wrap items-end gap-2 text-xs">
             <div className="flex gap-1">
               {presets.map(preset => {
@@ -241,7 +238,7 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
           )}
           <DailyActivityChart title="Campus & agencies" days={dailyCharts?.campus ?? null} loading={loading} />
         </div>
-        <p className="text-xs text-slate-600">Up to 3 days are shown hour by hour (India time), longer ranges day by day. A reprinted card counts when it was last printed.</p>
+        <p className="text-xs text-slate-600">Each day runs midnight to midnight, India time. A reprinted card counts on the day it was last printed.</p>
       </section>
 
       <div className="operations-enter grid items-start gap-4 md:grid-cols-2">
