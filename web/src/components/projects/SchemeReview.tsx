@@ -156,7 +156,8 @@ export function SchemeReview({ projectId, projectName, replacing, start = 'uploa
             <div className="mx-auto max-w-xl space-y-4 py-6 text-center">
               <FileSpreadsheet className="mx-auto size-12 text-emerald-700" aria-hidden="true" />
               <p className="text-sm text-slate-700">
-                Choose the zone-wise BB scheme workbook (.xlsx). Each zone sheet should start with a line like
+                Choose the zone-wise BB scheme: an Excel workbook (.xlsx), a Word document (.docx) or a PDF saved from them
+                (scanned PDFs have no text to read). Each zone should start with a line like
                 <span className="font-semibold"> &ldquo;Zone – 1 Airport&rdquo;</span>, with sector headings such as
                 <span className="font-semibold"> &ldquo;Sector-1(A) …&rdquo;</span> and an S.No | Point | SP | Addl. SP | DSP | CI | SI | ASI/HC | PC | WPC | HG table.
                 You can correct anything that was read before saving.
@@ -167,7 +168,7 @@ export function SchemeReview({ projectId, projectName, replacing, start = 'uploa
                   you will see how many are affected before anything is saved.
                 </p>
               )}
-              <input ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls" className="sr-only" id="scheme-file"
+              <input ref={fileInput} type="file" accept=".xlsx,.xlsm,.xls,.docx,.pdf" className="sr-only" id="scheme-file"
                 onChange={event => { const file = event.target.files?.[0]; if (file) void readFile(file); }} />
               <PillButton type="button" variant="crimson" size="lg" disabled={busy} icon={<Upload className="size-4" aria-hidden="true" />}
                 onClick={() => fileInput.current?.click()}>

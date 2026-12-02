@@ -1,5 +1,6 @@
 /**
- * Reads a zone-wise bandobast scheme workbook (.xlsx) into a SchemeDraft for review.
+ * Reads a zone-wise bandobast scheme into a SchemeDraft for review: an Excel workbook (.xlsx), or a Word (.docx) or
+ * PDF document turned into the same rows by document-rows.ts.
  *
  * Expected layout (as in the DGPs/IGPs Conference scheme), one sheet per zone:
  *   Zone – 2 Venues                       zone number and name
@@ -21,22 +22,24 @@ import {
   type SchemeDraft, type SchemePointDraft, type SchemeSectorDraft, type SchemeSubSectorDraft, type SchemeWarning, type SchemeZoneDraft,
 } from './scheme-tree';
 
-type Row = string[];
+export type Row = string[];
+/** One zone's rows (a workbook sheet, or a part of a document between zone headings). */
+export interface SchemeSheet { name: string; rows: Row[] }
 
 const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const norm = (value: string) => value.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const DASH = '[-–—:.,]*';
 
-const ZONE_RE = new RegExp(`^zone\\s*${DASH}\\s*(\\d+)\\s*${DASH}\\s*(.*)$`, 'i');
-const SECTOR_RE = new RegExp(`^sector\\s*${DASH}\\s*(\\d+)\\s*(?:\\(\\s*([a-z])\\s*\\))?\\s*${DASH}\\s*(.*)$`, 'i');
+export const ZONE_RE = new RegExp(`^zone\\s*${DASH}\\s*(\\d+)\\s*${DASH}\\s*(.*)$`, 'i');
+export const SECTOR_RE = new RegExp(`^sector\\s*${DASH}\\s*(\\d+)\\s*(?:\\(\\s*([a-z])\\s*\\))?\\s*${DASH}\\s*(.*)$`, 'i');
 const SERIAL_RE = /^\d{1,3}\.?$/;
 
 /** Rank column for a header cell, 'total' for the Total column, null otherwise. */
-function rankOfHeader(text: string): SchemeRankColumn | 'total' | null {
+export function rankOfHeader(text: string): SchemeRankColumn | 'total' | null {
   const t = text.toLowerCase().replace(/\s+/g, '');
   if (!t) return null;
   if (t.startsWith('total')) return 'total';
-  if (/^(addl|add\.|addi)/.test(t)) return 'Addl. SP';
+  if (/^(addl|add\.|addi|asp$|a\.s\.p)/.test(t)) return 'Addl. SP';
   if (/^(sp|s\.p\.?)$/.test(t)) return 'SP';
   if (/^dsp/.test(t)) return 'DSP';
   if (/^(ci|insp)/.test(t)) return 'CI';
@@ -53,6 +56,8 @@ interface Header {
   name: number;
   ranks: Map<number, SchemeRankColumn>;
   total: number | null;
+  /** The name column is "Sector Name": numbered rows are sectors with their strength (a zone's sector list). */
+  sectorRows: boolean;
 }
 
 function readHeader(row: Row, warnings: SchemeWarning[], where: string): Header | null {
@@ -68,7 +73,7 @@ function readHeader(row: Row, warnings: SchemeWarning[], where: string): Header 
     else warnings.push({ level: 'warning', message: `${where}: column "${cell}" is not a rank the app knows; it was left out.` });
   });
   if (!ranks.size) return null;
-  return { serial, name: serial + 1, ranks, total };
+  return { serial, name: serial + 1, ranks, total, sectorRows: /^sector\s*name/i.test(row[serial + 1] ?? '') };
 }
 
 const number = (cell: string) => {
@@ -114,6 +119,7 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
   const abstract: AbstractRow[] = [];
   let inAbstract = false;
   const notes = new Map<string, { count: number; example: string }>();
+  const oddTotals = new Map<string, string[]>();
 
   const ensureSector = () => {
     if (!sector) {
@@ -156,7 +162,7 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
       const label = sectorLine[3].replace(/^[-–—:,.\s]+/, '').trim();
       group = '';
       lastNumbered = null;
-      header = null;
+      if (!header?.sectorRows) header = null; // a sector list goes on under its sector headings
       if (letter) {
         let parent = zone.sectors.find(item => item.number === num);
         if (!parent) {
@@ -170,8 +176,10 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
         continue;
       }
       const existing = zone.sectors.find(item => item.number === num);
-      if (existing && existing === sector && !existing.points.length && !existing.subSectors.length) {
-        sub = null; // the same heading repeated (e.g. with "(2 shifts)")
+      if (existing && !existing.points.length && !existing.subSectors.length) {
+        // The same heading repeated (e.g. with "(2 shifts)"), or the sector already listed in the zone's sector list.
+        sector = existing;
+        sub = null;
         continue;
       }
       let finalNumber = num;
@@ -191,7 +199,8 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
 
     const serialCell = row[header.serial] ?? '';
     const nameCell = row[header.name] ?? '';
-    const isTotal = /^total$/i.test(serialCell) || (!serialCell && /^total$/i.test(nameCell));
+    const isTotal = /^(grand\s*)?total$/i.test(serialCell) || (!serialCell && /^(grand\s*)?total$/i.test(nameCell));
+    if (isTotal && /grand/i.test(`${serialCell} ${nameCell}`)) { group = ''; lastNumbered = null; continue; }
     if (isTotal) {
       const { requirement } = readCounts(row, header);
       if (sub) sub.sheetTotal = requirement; else if (sector) (sector as SchemeSectorDraft).sheetTotal = requirement;
@@ -203,6 +212,47 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
     const { requirement, text } = readCounts(row, header);
     const target = sub ? sub.points : ensureSector().points;
     const here = where(sub ? ` ${sub.name}` : sector ? ` Sector ${(sector as SchemeSectorDraft).number}` : '');
+
+    const subCode = header.sectorRows ? serialCell.replace(/\s+/g, '').match(/^(\d+)\(([a-z])\)$/i) : null;
+    if (subCode) {
+      // A sub-sector in a zone's sector list ("1(A) | IISER main gate | ranks"): kept with its strength.
+      const num = Number(subCode[1]);
+      let parent = zone.sectors.find(item => item.number === num);
+      if (!parent) {
+        parent = { number: num, name: `Sector ${num}`, points: [], subSectors: [] };
+        zone.sectors.push(parent);
+      }
+      const code = `${num}(${subCode[2].toUpperCase()})`;
+      if (!parent.subSectors.some(item => item.name.startsWith(code))) {
+        parent.subSectors.push({ name: `${code} ${nameCell}`, points: [], ...(requirementSum(requirement) ? { requirementOverride: requirement } : {}) });
+      }
+      sector = parent;
+      sub = null;
+      group = '';
+      lastNumbered = null;
+      continue;
+    }
+    if (header.sectorRows && SERIAL_RE.test(serialCell) && !sub) {
+      // A zone's sector list ("S.No | Sector Name | ranks"): each row is a sector with its strength.
+      const num = Number(serialCell.replace('.', ''));
+      let listed = zone.sectors.find(item => item.number === num);
+      if (!listed) {
+        listed = { number: num, name: nameCell, points: [], subSectors: [] };
+        zone.sectors.push(listed);
+      }
+      if (requirementSum(requirement) > 0) listed.requirementOverride = requirement;
+      sector = listed;
+      group = '';
+      lastNumbered = null;
+      continue;
+    }
+
+    const printedTotal = header.total !== null ? number(row[header.total] ?? '') : null;
+    if (printedTotal !== null && printedTotal !== requirementSum(requirement) && requirementSum(requirement) > 0) {
+      const odd = oddTotals.get(here) ?? [];
+      odd.push(`${nameCell} (${requirementSum(requirement)}, Total ${printedTotal})`);
+      oddTotals.set(here, odd);
+    }
 
     if (SERIAL_RE.test(serialCell)) {
       const point: SchemePointDraft = { name: group ? `${group} - ${nameCell}` : nameCell, requirement };
@@ -228,6 +278,9 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
     }
   }
 
+  for (const [here, odd] of oddTotals) {
+    warnings.push({ level: 'warning', zone: zone.number, message: `${here}: ${odd.length === 1 ? 'a point does' : `${odd.length} points do`} not add up to its Total column: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? '; …' : ''}. Check the counts.` });
+  }
   for (const [here, note] of notes) {
     warnings.push({ level: 'warning', zone: zone.number, message: `${here}: ${note.count} point${note.count === 1 ? ' has' : 's have'} text instead of numbers ("${note.example}") and ${note.count === 1 ? 'was' : 'were'} added with no strength.` });
   }
@@ -273,6 +326,18 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
     }
   }
 
+  // A sector listed with its strength that also has duty points: the points count; the listed figure is a check.
+  for (const item of zone.sectors) {
+    const hasPoints = item.points.length > 0 || item.subSectors.some(subSector => subSector.points.length > 0 || subSector.requirementOverride);
+    if (item.requirementOverride && hasPoints) {
+      const listed = item.requirementOverride;
+      delete item.requirementOverride;
+      if (!sameRequirement(listed, sectorRequirement(item))) {
+        warnings.push({ level: 'warning', zone: zone.number, sector: item.number, message: `Zone ${zone.number} Sector ${item.number}: points add up to ${requirementSum(sectorRequirement(item))}, the sector list says ${requirementSum(listed)}.` });
+      }
+    }
+  }
+
   // Totals rows against the points.
   for (const item of zone.sectors) {
     for (const subSector of item.subSectors) {
@@ -283,7 +348,7 @@ function parseZoneSheet(name: string, rows: Row[], warnings: SchemeWarning[]): S
     if (item.sheetTotal && !item.subSectors.length && !sameRequirement(item.sheetTotal, sectorRequirement(item))) {
       warnings.push({ level: 'warning', zone: zone.number, sector: item.number, message: `Zone ${zone.number} Sector ${item.number}: points add up to ${requirementSum(sectorRequirement(item))}, the Total row says ${requirementSum(item.sheetTotal)}.` });
     }
-    if (!item.points.length && !item.subSectors.some(subSector => subSector.points.length)) {
+    if (!item.points.length && !item.subSectors.some(subSector => subSector.points.length) && !item.requirementOverride) {
       warnings.push({ level: 'info', zone: zone.number, sector: item.number, message: `Zone ${zone.number} Sector ${item.number} "${item.name}" has no duty points.` });
     }
   }
@@ -321,33 +386,77 @@ function parseAllZonesAbstract(rows: Row[], warnings: SchemeWarning[]): { title?
 /** Reads the workbook. Throws only when it is not a readable spreadsheet at all. */
 export function parseSchemeWorkbook(data: ArrayBuffer | Buffer): SchemeDraft {
   const workbook = XLSX.read(data, { type: data instanceof ArrayBuffer ? 'array' : 'buffer' });
+  return parseSchemeSheets(workbook.SheetNames.map(sheetName => ({
+    name: sheetName,
+    rows: (XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: '', blankrows: false, raw: false }) as unknown[][])
+      .map(row => row.map(clean)),
+  })));
+}
+
+const pointCount = (zone: SchemeZoneDraft) =>
+  zone.sectors.reduce((n, sector) => n + sector.points.length + sector.subSectors.reduce((m, sub) => m + sub.points.length, 0), 0);
+
+/**
+ * Reads zone sheets (from a workbook or a document). When a zone comes twice (documents often give a short list of
+ * each zone's sectors first and the detailed points later), the one with more duty points is used.
+ */
+export function parseSchemeSheets(sheets: SchemeSheet[], kind: 'sheet' | 'part' = 'sheet'): SchemeDraft {
   const warnings: SchemeWarning[] = [];
   const zones: SchemeZoneDraft[] = [];
   let abstract: ReturnType<typeof parseAllZonesAbstract> = null;
+  // Every version of each zone, with what was noticed while reading it; one is chosen once the abstract is known.
+  const versions = new Map<number, { zone: SchemeZoneDraft; warnings: SchemeWarning[] }[]>();
 
-  for (const sheetName of workbook.SheetNames) {
-    const sheet = workbook.Sheets[sheetName];
-    const rows = (XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', blankrows: false, raw: false }) as unknown[][])
-      .map(row => row.map(clean));
-    const zone = parseZoneSheet(sheetName, rows, warnings);
+  for (const { name: sheetName, rows } of sheets) {
+    const zoneWarnings: SchemeWarning[] = [];
+    const zone = parseZoneSheet(sheetName, rows.map(row => row.map(clean)), zoneWarnings);
     if (zone) {
-      const clash = zones.find(item => item.number === zone.number);
-      if (clash) {
-        warnings.push({ level: 'warning', zone: zone.number, message: `Zone ${zone.number} is on two sheets ("${clash.sheet}" and "${sheetName}"); only the first was used.` });
-      } else {
-        zones.push(zone);
-      }
+      const list = versions.get(zone.number) ?? [];
+      list.push({ zone, warnings: zoneWarnings });
+      versions.set(zone.number, list);
       continue;
     }
-    abstract ??= parseAllZonesAbstract(rows, warnings);
-    if (!abstract) warnings.push({ level: 'info', message: `Sheet "${sheetName}" has no zone heading; it was skipped.` });
+    abstract ??= parseAllZonesAbstract(rows.map(row => row.map(clean)), warnings);
+    if (!abstract && kind === 'sheet') warnings.push({ level: 'info', message: `Sheet "${sheetName}" has no zone heading; it was skipped.` });
+  }
+
+  /*
+   * A zone given more than once (documents usually list each zone's sectors first and give the detailed points
+   * later): use the version that adds up to the all-zones abstract, the one with most duty points among those;
+   * when none adds up (or there is no abstract), the one with most duty points.
+   */
+  for (const [number, list] of [...versions].sort((a, b) => a[0] - b[0])) {
+    const target = abstract?.zones.find(row => row.number === number);
+    // The abstract's strength in the ranks the app keeps (its Total column may also count IG / DIG).
+    const targetTotal = target ? requirementSum(target.requirement) || target.total : null;
+    const total = (zone: SchemeZoneDraft) => requirementSum(zoneRequirement(zone));
+    // A version within 1% (at least 3) of the abstract counts as adding up: a misprinted point is flagged on its own.
+    const addsUp = (zone: SchemeZoneDraft) => targetTotal !== null && Math.abs(total(zone) - targetTotal) <= Math.max(3, targetTotal * 0.01);
+    const rank = (item: { zone: SchemeZoneDraft }) =>
+      (addsUp(item.zone) ? 1e9 : 0) + pointCount(item.zone) * 1000 + item.zone.sectors.length;
+    const chosen = [...list].sort((a, b) => rank(b) - rank(a))[0];
+    const zone = chosen.zone;
+    // A name or subtitle missing in the chosen version comes from another one.
+    if (!zone.name) zone.name = list.find(item => item.zone.name)?.zone.name ?? target?.name ?? `Zone ${number}`;
+    if (!zone.subtitle) zone.subtitle = list.find(item => item.zone.subtitle)?.zone.subtitle;
+    if (!zone.subtitle) delete zone.subtitle;
+    zones.push(zone);
+    warnings.push(...chosen.warnings);
+    if (list.length > 1) {
+      const most = Math.max(...list.map(item => pointCount(item.zone)));
+      if (kind === 'sheet') {
+        warnings.push({ level: 'warning', zone: number, message: `Zone ${number} is on ${list.length} sheets (${list.map(item => `"${item.zone.sheet}"`).join(', ')}); "${zone.sheet}" was used.` });
+      } else if (pointCount(zone) < most) {
+        warnings.push({ level: 'warning', zone: number, message: `Zone ${number}: the detailed duty points (${most}) do not add up to the all-zones abstract, so the zone's sector list was used (strength by sector, ${pointCount(zone)} points). Add the duty points by hand after saving, or correct the document.` });
+      }
+    }
   }
 
   // Check against the all-zones abstract, and keep zones that are only in the abstract (no sheet of their own).
   if (abstract) {
     for (const row of abstract.zones) {
       const zone = zones.find(item => item.number === row.number);
-      const total = row.total ?? requirementSum(row.requirement);
+      const total = requirementSum(row.requirement) || row.total || 0;
       if (zone) {
         zone.abstractTotal = total;
         const computed = requirementSum(zoneRequirement(zone));
@@ -369,7 +478,11 @@ export function parseSchemeWorkbook(data: ArrayBuffer | Buffer): SchemeDraft {
 
   zones.sort((a, b) => a.number - b.number);
   for (const zone of zones) zone.sectors.sort((a, b) => a.number - b.number);
-  if (!zones.length) warnings.push({ level: 'warning', message: 'No zone sheets were found. Each zone sheet should start with a line like "Zone – 1 Airport".' });
+  if (!zones.length) {
+    warnings.push({ level: 'warning', message: kind === 'sheet'
+      ? 'No zone sheets were found. Each zone sheet should start with a line like "Zone – 1 Airport".'
+      : 'No zones were found. Each zone should start with a heading like "Zone – 1 Airport".' });
+  }
   return { title: abstract?.title, zones, warnings };
 }
 

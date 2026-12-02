@@ -93,7 +93,7 @@ export function ProjectsPanel() {
       : [
         ...(canManage ? [{ label: 'Edit details', icon: <Settings2 className="size-4" aria-hidden="true" />, onSelect: () => editDetails(project) }] : []),
         ...(hasScheme ? [{ label: 'Edit scheme', icon: <PencilLine className="size-4" aria-hidden="true" />, onSelect: () => setScheme({ project, start: 'current' }) }] : []),
-        { label: hasScheme ? 'Replace from workbook' : 'Upload workbook', icon: <Upload className="size-4" aria-hidden="true" />, onSelect: () => setScheme({ project, start: 'upload' }) },
+        { label: hasScheme ? 'Replace from a file' : 'Upload a file', icon: <Upload className="size-4" aria-hidden="true" />, onSelect: () => setScheme({ project, start: 'upload' }) },
         ...(canManage ? [{ label: 'Mark completed', icon: <Lock className="size-4" aria-hidden="true" />, onSelect: () => setConfirm(project), danger: true }] : []),
       ];
     const figures: [string, number][] = [
@@ -135,12 +135,12 @@ export function ProjectsPanel() {
           </dl>
         ) : !done ? (
           <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5">
-            <p className="text-sm text-slate-600">No scheme yet. Build it here or read it from the zone-wise workbook.</p>
+            <p className="text-sm text-slate-600">No scheme yet. Build it here, or read it from the scheme file (Excel, Word or PDF).</p>
             <div className="flex gap-2">
               <PillButton type="button" size="sm" variant="crimson" icon={<PencilLine className="size-3.5" aria-hidden="true" />}
                 onClick={() => setScheme({ project, start: 'blank' })}>Build by hand</PillButton>
               <PillButton type="button" size="sm" variant="outline" icon={<Upload className="size-3.5" aria-hidden="true" />}
-                onClick={() => setScheme({ project, start: 'upload' })}>Upload workbook</PillButton>
+                onClick={() => setScheme({ project, start: 'upload' })}>Upload file</PillButton>
             </div>
           </div>
         ) : null}
@@ -210,7 +210,7 @@ export function ProjectsPanel() {
             if (!response.ok) throw new Error(data.error || 'Could not save the project.');
             setForm(null);
             await load();
-            if (form.id === null) toast.success('Project created', 'Build its scheme by hand or upload the zone-wise workbook.');
+            if (form.id === null) toast.success('Project created', 'Build its scheme by hand or upload the scheme file (Excel, Word or PDF).');
             else if (form.id === current?.id) await reload();
           }}
         />
