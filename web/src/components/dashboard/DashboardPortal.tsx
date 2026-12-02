@@ -67,6 +67,8 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const [policeStats, setPoliceStats] = useState<PoliceStats | null>(null);
   const [campusStats, setCampusStats] = useState<CampusStats | null>(null);
   const [departments, setDepartments] = useState<{ department: string; count: number }[] | null>(null);
+  // Other Departments staff (SP only; null for other logins).
+  const [deptStaff, setDeptStaff] = useState<{ total: number; printed: number } | null>(null);
   const [daily, setDaily] = useState<{ police: DayCount[]; campus: DayCount[]; departments: DayCount[] | null } | null>(null);
   const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' });
   const [loading, setLoading] = useState(true);
@@ -79,6 +81,8 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
         fetch('/api/police-force/stats', { cache: 'no-store' }),
         fetch('/api/stats', { cache: 'no-store' }),
         fetch('/api/passes/departments-summary', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/department-staff?summary=1&limit=1', { cache: 'no-store' })
+          .then(async res => setDeptStaff(res.ok ? (await res.json()).summary ?? null : null)).catch(() => setDeptStaff(null)),
         fetch('/api/stats/daily', { cache: 'no-store' })
           .then(async res => setDaily(res.ok ? await res.json() : null)).catch(() => setDaily(null)),
       ]);
@@ -145,14 +149,17 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const totalPolice = policeStats?.total || 0;
   const totalCampus = campusStats?.total || 0;
   const campusOffices = campusStats?.offices?.filter(office => office.id !== 'unassigned') ?? [];
-  const grandTotal = totalPolice + totalCampus;
+  const totalDepartments = deptStaff?.total || 0;
+  // Campus cards printed at least once (a card sent back for a reprint still counts), as the offices table and daily table do.
+  const campusPrinted = campusStats?.offices?.reduce((sum, office) => sum + office.printed, 0) ?? campusStats?.printed ?? 0;
+  const grandTotal = totalPolice + totalDepartments + totalCampus;
 
   const totalReadyToPrint = (policeStats?.dutyAssigned || 0) + (campusStats?.readyToPrint || 0);
-  const totalPrinted = (policeStats?.printed || 0) + (campusStats?.printed || 0);
+  const totalPrinted = (policeStats?.printed || 0) + (deptStaff?.printed || 0) + campusPrinted;
   const totalDistributed = (policeStats?.collected || 0) + (campusStats?.issued || 0);
 
   const metrics = [
-    { label: 'Passes registered', value: grandTotal, detail: `${totalPolice.toLocaleString()} police · ${totalCampus.toLocaleString()} campus`, icon: Layers, tone: 'bg-slate-100 text-[#0B2545]' },
+    { label: 'Passes registered', value: grandTotal, detail: `${totalPolice.toLocaleString()} police${deptStaff ? ` · ${totalDepartments.toLocaleString()} other departments` : ''} · ${totalCampus.toLocaleString()} campus`, icon: Layers, tone: 'bg-slate-100 text-[#0B2545]' },
     { label: 'Ready to print', value: totalReadyToPrint, icon: CheckCircle2, tone: 'bg-amber-50 text-amber-800' },
     { label: 'Badges printed', value: totalPrinted, icon: Printer, tone: 'bg-blue-50 text-blue-800' },
     { label: 'Passes issued', value: totalDistributed, icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-800' },
@@ -165,7 +172,7 @@ export const DashboardPortal: React.FC<DashboardPortalProps> = ({ onNavigatePort
   const campusMetrics = [
     { label: 'Campus passes', value: totalCampus },
     { label: 'Ready to print', value: campusStats?.readyToPrint ?? 0 },
-    { label: 'Badges printed', value: campusStats?.printed ?? 0 },
+    { label: 'Badges printed', value: campusPrinted },
   ];
   const institutions = [
     { label: 'IISER Tirupati', value: campusStats?.byInstitution?.IISER ?? 0 },
