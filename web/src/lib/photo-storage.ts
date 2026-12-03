@@ -1,18 +1,16 @@
 /**
  * Pass photos and authority / cardholder signatures in Neon Object Storage (S3-compatible).
  *
- * The database keeps a short reference `neon:<key>`; the browser loads the photo straight from storage through a
- * short-lived signed link, so photo bytes do not pass through the app's server functions. Photos are stored exactly as
+ * The database keeps a short reference `neon:<key>`; the browser loads it from the app at /api/img/<key> (some
+ * networks' DNS cannot resolve the storage host, so direct signed storage links did not load there). Photos are stored exactly as
  * uploaded (same bytes, resolution and format).
  *
  * Without the PHOTO_S3_* settings (e.g. local development) photos stay inline in the database as before.
  */
 import crypto from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 export const STORED_PHOTO_PREFIX = 'neon:';
-const LINK_SECONDS = 60 * 60;
 const DATA_URL = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([a-z0-9+/]+=*)$/i;
 const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -48,7 +46,13 @@ export const isStoredPhoto = (value: unknown): value is string =>
  * A signed link this app handed out earlier, sent back unchanged (e.g. a form saved without a new photo).
  * Returns the `neon:` reference it points to, or null.
  */
+export const IMAGE_ROUTE = '/api/img/';
+
 function referenceFromLink(value: string): string | null {
+  if (value.startsWith(IMAGE_ROUTE)) {
+    const key = value.slice(IMAGE_ROUTE.length).split('?')[0];
+    return /^passes\/[0-9a-f]{2}\/[0-9a-f]{64}\.(?:jpg|png|webp)$/.test(key) ? `${STORED_PHOTO_PREFIX}${key}` : null;
+  }
   const config = storage();
   if (!config || !value.startsWith(`${config.endpoint}/${config.bucket}/`)) return null;
   try {
@@ -85,23 +89,24 @@ export async function toStoredPhoto(value: unknown): Promise<unknown> {
   return `${STORED_PHOTO_PREFIX}${key}`;
 }
 
-/** Signed links are reused for most of their life so the browser can cache the photo. */
-const linkCache = new Map<string, { url: string; expires: number }>();
-
-/** Browser-loadable link for a stored photo (signed, valid 1 hour); other values are returned unchanged. */
+/** Browser-loadable link for a stored photo (served by the app at /api/img/<key>); other values are returned unchanged. */
 export async function photoLink<T extends string | null | undefined>(value: T): Promise<T | string> {
-  if (!isStoredPhoto(value)) return value;
+  if (!isStoredPhoto(value) || !storage()) return value;
+  return `${IMAGE_ROUTE}${value.slice(STORED_PHOTO_PREFIX.length)}`;
+}
+
+/** The stored file's bytes and type, or null when it cannot be read. */
+export async function readStoredImage(key: string): Promise<{ bytes: Buffer; type: string } | null> {
   const config = storage();
-  if (!config) return value;
-  const now = Date.now();
-  const hit = linkCache.get(value);
-  if (hit && hit.expires - now > 20 * 60 * 1000) return hit.url;
-  const url = await getSignedUrl(config.client,
-    new GetObjectCommand({ Bucket: config.bucket, Key: value.slice(STORED_PHOTO_PREFIX.length) }),
-    { expiresIn: LINK_SECONDS });
-  if (linkCache.size > 20_000) linkCache.clear();
-  linkCache.set(value, { url, expires: now + LINK_SECONDS * 1000 });
-  return url;
+  if (!config) return null;
+  try {
+    const object = await config.client.send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
+    const bytes = Buffer.from(await object.Body!.transformToByteArray());
+    return { bytes, type: object.ContentType || (key.endsWith('.png') ? 'image/png' : key.endsWith('.webp') ? 'image/webp' : 'image/jpeg') };
+  } catch (error) {
+    console.error('Could not read a stored image', error);
+    return null;
+  }
 }
 
 /** Image fields of a pass record that may hold a `neon:` reference. */
