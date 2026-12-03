@@ -63,6 +63,9 @@ function referenceFromLink(value: string): string | null {
   }
 }
 
+/** True for a photo link this app handed out (/api/img/<key> or an older signed storage link), sent back on save. */
+export const isAppPhotoLink = (value: string): boolean => referenceFromLink(value.trim()) !== null;
+
 /**
  * Value to save in `photo_url`. Inline photos are uploaded to storage (original bytes), links this app signed are
  * turned back into their reference; anything else (http / Drive links, blanks) is returned unchanged.

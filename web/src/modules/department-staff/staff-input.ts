@@ -3,6 +3,7 @@ import { parsePoliceDutyAssignment } from '@/core/domain/police-zones';
 import { normalizeDepartment, normalizeStaffDutyPoint, pointsMatching, postingForPoint, STAFF_STATUSES, type StaffStatus } from '@/core/domain/department-staff';
 import { cleanAadhaarNumber, cleanMobileNumber, validateGovernmentId, validateMobile } from '@/lib/identity-validation';
 import type { StaffFilters, StaffInput, StaffPosting } from './department-staff.repository';
+import { isAppPhotoLink } from '@/lib/photo-storage';
 
 const text = (value: unknown, max: number) => String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
 const PHOTO = /^(https?:\/\/[^\s]+$|data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$)/i;
@@ -78,7 +79,7 @@ export function parseStaffRecord(record: Record<string, unknown>, allowIncomplet
     }
   }
   const photo = typeof record.photo_url === 'string' ? record.photo_url.trim() : '';
-  const photoOk = !photo || (photo.length <= 2_000_000 && PHOTO.test(photo));
+  const photoOk = !photo || isAppPhotoLink(photo) || (photo.length <= 2_000_000 && PHOTO.test(photo));
   if (!photoOk && !allowIncomplete) throw new Error('Use a valid photo link or a JPEG, PNG or WebP photo.');
   if (!photoOk) flags.push('Photo could not be used: capture it later with Edit.');
 
