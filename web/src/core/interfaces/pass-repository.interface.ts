@@ -6,6 +6,17 @@ import type { OfficeId, OfficeStatistics } from "../domain/offices";
 
 export type { CreatePassInput, UpdatePassInput };
 
+/** One department's Campus & Agencies passes, by status (department-wise abstract). */
+export interface CampusDepartmentAbstract {
+  department: string;
+  total: number;
+  pending: number;
+  ready: number;
+  printed: number;
+  issued: number;
+  revoked: number;
+}
+
 export type PassFilterOptions = {
   search?: string;
   status?: PassStatus | string;
@@ -85,6 +96,7 @@ export interface IReadablePassRepository {
   deletePolicePasses(ids: string[], actor: SessionUser): Promise<{ deleted: number }>;
   setPoliceCardSectorName(ids: string[], name: string | null, actor: SessionUser): Promise<{ updated: number }>;
   getDepartmentCounts(actor: SessionUser): Promise<{ department: string; count: number }[]>;
+  getDepartmentAbstract(actor: SessionUser): Promise<CampusDepartmentAbstract[]>;
   getStatistics(actor: SessionUser, includeRegistryTotal?: boolean): Promise<PassStatistics>;
   getPoliceForceStatistics(actor: SessionUser): Promise<{
     total: number;

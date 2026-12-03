@@ -422,6 +422,11 @@ export const ExportPortal: React.FC = () => {
             </p>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+          <a href="/api/passes/department-abstract"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
+            <FileSpreadsheet className="h-3.5 w-3.5" /> Department-wise abstract (Excel)
+          </a>
           {/* Quick Dropdown Export */}
           {departments.length > 0 && (
             <div className="flex items-center gap-2">
@@ -474,6 +479,7 @@ export const ExportPortal: React.FC = () => {
               </PillButton>
             </div>
           )}
+          </div>
         </div>
 
         {/* Department Search Bar */}

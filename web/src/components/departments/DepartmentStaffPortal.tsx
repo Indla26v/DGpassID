@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookUser, CheckCircle2, Clock, FileDown, MapPin, Printer, Upload, Users } from 'lucide-react';
+import { BookUser, CheckCircle2, Clock, FileDown, FileSpreadsheet, MapPin, Printer, Upload, Users } from 'lucide-react';
 import { SectionSidebar, type SidebarEntry } from '../common/SectionSidebar';
 import { OperationsHeader } from '../common/OperationsHeader';
 import { CustomSelect, type CustomSelectOption } from '../common/CustomSelect';
@@ -67,7 +67,7 @@ export function DepartmentStaffPortal() {
     { id: 'directory', label: 'Directory', hint: 'Staff, postings and ID cards', Icon: BookUser },
     ...(readOnly ? [] : [{ id: 'import' as const, label: 'Import', hint: 'Bulk upload', Icon: Upload }]),
     { id: 'print', label: 'Print ID cards', hint: 'By department or posting', Icon: Printer },
-    { id: 'export', label: 'Export', hint: 'Excel download', Icon: FileDown },
+    { id: 'export', label: 'Export', hint: 'Excel download, abstract', Icon: FileDown },
   ];
   const tiles = [
     { label: 'Department staff', value: summary?.total, Icon: Users, tone: 'bg-slate-100 text-[#0B2545]' },
@@ -90,15 +90,6 @@ export function DepartmentStaffPortal() {
           </div>
         ))}
       </dl>
-      {summary && summary.byDepartment.length > 0 && (
-        <ul aria-label="Staff by department" className="flex flex-wrap gap-1.5 text-xs">
-          {summary.byDepartment.map(item => (
-            <li key={item.department} className="rounded-full bg-white px-2.5 py-1 font-semibold text-slate-700 ring-1 ring-slate-200">
-              {item.department} <span className="tabular-nums text-police-crimson">{item.count}</span>
-            </li>
-          ))}
-        </ul>
-      )}
 
       <SectionSidebar title="Departments" storageKey="department-section-menu" sections={sections} active={section} onChange={setSection} />
 
@@ -132,6 +123,16 @@ export function DepartmentStaffPortal() {
             className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-police-crimson px-4 text-sm font-semibold text-white shadow-sm hover:bg-police-crimsonLight">
             <FileDown aria-hidden="true" className="size-4" /> Download Excel
           </a>
+          <div className="space-y-2 border-t border-slate-100 pt-3">
+            <div>
+              <h4 className="text-sm font-semibold text-police-navy">Department-wise abstract</h4>
+              <p className="text-xs text-slate-600">One row per department: staff, on a duty point, ID cards printed and not printed, with totals.</p>
+            </div>
+            <a href="/api/department-staff/abstract"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
+              <FileSpreadsheet aria-hidden="true" className="size-4" /> Download abstract (Excel)
+            </a>
+          </div>
         </section>
       )}
     </div>

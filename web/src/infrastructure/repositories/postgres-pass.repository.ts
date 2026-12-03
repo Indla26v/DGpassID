@@ -3,6 +3,7 @@ import {
   PassFilterOptions,
   PassStatistics,
   DuplicatePassResult,
+  CampusDepartmentAbstract,
 } from '@/core/interfaces/pass-repository.interface';
 import { PassEntity } from '@/core/domain/entities/pass.entity';
 import {
@@ -422,6 +423,23 @@ export class PostgresPassRepository implements IPassRepository {
       department: r.department,
       count: parseInt(r.count, 10),
     }));
+  }
+
+  async getDepartmentAbstract(actor: SessionUser): Promise<CampusDepartmentAbstract[]> {
+    const res = await query<CampusDepartmentAbstract>(
+      `SELECT department, COUNT(*)::int AS total,
+         (COUNT(*) FILTER (WHERE status IN ('DRAFT', 'PENDING_APPROVAL')))::int AS pending,
+         (COUNT(*) FILTER (WHERE status IN ('APPROVED', 'READY_TO_PRINT') AND COALESCE(printed_count, 0) = 0))::int AS ready,
+         (COUNT(*) FILTER (WHERE status <> 'REVOKED' AND (printed_count > 0 OR status IN ('PRINTED', 'ISSUED'))))::int AS printed,
+         (COUNT(*) FILTER (WHERE status = 'ISSUED'))::int AS issued,
+         (COUNT(*) FILTER (WHERE status = 'REVOKED'))::int AS revoked
+       FROM passes
+       WHERE pass_type = 'CAMPUS' AND pass_office_visible($1, office_id)
+       GROUP BY department
+       ORDER BY COUNT(*) DESC, department ASC`,
+      [officeScope(actor)]
+    );
+    return res.rows;
   }
 
   async getStatistics(actor: SessionUser, includeRegistryTotal = false): Promise<PassStatistics> {

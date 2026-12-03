@@ -127,6 +127,17 @@ export async function staffSummary(): Promise<{ total: number; posted: number; p
   };
 }
 
+/** Department-wise abstract: staff, duty points and ID cards for each department, most staff first (as on the tab). */
+export async function staffAbstract(): Promise<{ department: string; total: number; posted: number; printed: number }[]> {
+  const res = await query<{ department: string; total: number; posted: number; printed: number }>(
+    `SELECT department, COUNT(*)::int AS total,
+            (COUNT(*) FILTER (WHERE ${POSTING_VALUE_SQL} IS NOT NULL))::int AS posted,
+            (COUNT(*) FILTER (WHERE status IN ('PRINTED', 'ISSUED') OR printed_count > 0))::int AS printed
+       FROM department_staff WHERE ${projectSql()} GROUP BY department ORDER BY COUNT(*) DESC, department`,
+  );
+  return res.rows;
+}
+
 export async function getStaff(id: string): Promise<DepartmentStaff | null> {
   const res = await query<DepartmentStaff>(`SELECT * FROM department_staff WHERE id = $1 AND ${projectSql()}`, [id]);
   if (!res.rows[0]) return null;
