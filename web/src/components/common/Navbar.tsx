@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { HeaderLogo } from './HeaderLogo';
 import { AppLogo } from './AppLogo';
-import { LayoutDashboard, ShieldCheck, Building2, Printer, History, LogOut, Settings, KeyRound, Landmark } from 'lucide-react';
+import { LayoutDashboard, ShieldCheck, Building2, Printer, History, LogOut, Settings, KeyRound, Landmark, UserRound } from 'lucide-react';
 import { ChangePasswordDialog } from '../admin/AccountDialogs';
 import { OFFICES, isSubdivisionUser } from '@/core/domain/offices';
 import { useAuth } from '@/auth/AuthProvider';
@@ -37,6 +37,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'print', label: 'ID Print Team', Icon: Printer, visible: user.role === 'PRINT_TEAM' },
     { id: 'administration', label: 'Administration', Icon: Settings, visible: user.role === 'ADMIN' },
   ].filter((item) => item.visible);
+
+  const userRole = OFFICES.find(office => office.id === user.officeId)?.name
+    ?? (user.role === 'ADMIN' ? 'Administrator' : user.role === 'POLICE_PRINT' ? 'Police print operator' : user.role === 'BANDOBAST_OFFICER' ? 'Zone / sector officer' : 'Print team');
 
   return (
     <header className="no-print relative z-40 bg-[#0B2545] text-white shadow-sm lg:sticky lg:top-0">
@@ -80,8 +83,13 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-1 self-end">
-            <span className="mr-1 hidden max-w-44 truncate text-xs text-slate-300 2xl:block">
-              {user.name} · {OFFICES.find(office => office.id === user.officeId)?.name ?? (user.role === 'ADMIN' ? 'Administrator' : user.role === 'POLICE_PRINT' ? 'Police print operator' : user.role === 'BANDOBAST_OFFICER' ? 'Zone / sector officer' : 'Print team')}
+            <span title={`${user.name} · ${userRole}`}
+              className="mr-1 inline-flex min-h-8 max-w-[10rem] items-center gap-1.5 rounded-full bg-white/10 px-2.5 text-xs text-slate-200 ring-1 ring-white/15 sm:max-w-[14rem] xl:max-w-[22rem]">
+              <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                <span className="font-semibold text-white">{user.name}</span>
+                <span className="hidden lg:inline"> · {userRole}</span>
+              </span>
             </span>
             {user.role === 'ADMIN' && (
               <button

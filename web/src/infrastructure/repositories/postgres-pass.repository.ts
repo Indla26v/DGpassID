@@ -1664,7 +1664,12 @@ export class PostgresPassRepository implements IPassRepository {
           throw new Error('The Aadhaar or Police ID matches a record with a different officer name. Check the identifiers before importing.');
         }
         // Update existing police pass with new duty/proforma info
-        const replaceDuty = ['police_zone', 'police_sector_number', 'police_sector_name', 'police_point_code'].some(key => key in passData);
+        const sameZoneNoSector = Boolean(passData.police_zone) && !passData.police_sector_number && !passData.police_point_code &&
+          String(passData.police_zone).trim().toLowerCase() === (existingPass.police_zone ?? '').trim().toLowerCase();
+        // A row naming the officer's current zone without a sector keeps the sector and point already set (a blank
+        // sector column used to wipe them, even on printed cards). A different zone still replaces the whole posting.
+        const replaceDuty = !sameZoneNoSector &&
+          ['police_zone', 'police_sector_number', 'police_sector_name', 'police_point_code'].some(key => key in passData);
         const pointCode = replaceDuty ? passData.police_point_code || null : existingPass.police_point_code ?? null;
         const pointName = replaceDuty ? passData.police_point_name || null : existingPass.police_point_name ?? null;
         const zone = replaceDuty ? passData.police_zone || null : existingPass.police_zone;

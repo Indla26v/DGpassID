@@ -225,6 +225,33 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
     setStatusFilter('');
   };
 
+  /** When no pass can be printed, says why: officers with a zone but no sector, without a photo, or none unprinted. */
+  const whyNothingToPrint = async (batchQuery: URLSearchParams) => {
+    const fallback = 'No printable passes match this filter. Check print status, duty assignments and photographs.';
+    try {
+      const check = new URLSearchParams(batchQuery);
+      check.delete('print_batch');
+      check.set('offset', '0');
+      if (check.get('status') !== 'PRINTED') check.set('status', 'READY_TO_PRINT');
+      const response = await fetch(`/api/passes?${check}`, { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.total) return fallback;
+      const rows: PassEntity[] = result.passes;
+      const noSector = rows.filter(pass => pass.police_zone?.trim() && !pass.police_sector_number?.trim()).length;
+      const noZone = rows.filter(pass => !pass.police_zone?.trim()).length;
+      const noPhoto = rows.filter(pass => pass.police_sector_number?.trim() && pass.hasPhoto === false).length;
+      const parts = [
+        noSector && `${noSector} ${noSector === 1 ? 'has' : 'have'} a zone but no sector yet (place them in a sector under Deployment → Duty Points)`,
+        noZone && `${noZone} ${noZone === 1 ? 'has' : 'have'} no zone yet`,
+        noPhoto && `${noPhoto} ${noPhoto === 1 ? 'needs' : 'need'} a photograph`,
+      ].filter(Boolean);
+      const seen = rows.length < result.total ? `Of the first ${rows.length} matching officers, ` : `Of ${rows.length} matching officer${rows.length === 1 ? '' : 's'}, `;
+      return parts.length ? `Nothing to print. ${seen}${parts.join('; ')}.` : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
   const loadBatch = async () => {
     setLoadingBatch(true);
     setActionError('');
@@ -242,7 +269,7 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
       const ready = details.filter(pass => !policePrintBlocker(pass));
       if (!ready.length) throw new Error(records.length
         ? 'The matching passes need a zone, sector or photograph before printing.'
-        : 'No printable passes match this filter. Check print status, duty assignments and photographs.');
+        : await whyNothingToPrint(query));
       setBatchNotice(`Badges ${batchOffset + 1}–${batchOffset + records.length} of ${result.total} matching printable passes.` +
         (ready.length < records.length ? ` ${records.length - ready.length} skipped because their assignment or photograph is incomplete.` : ''));
       setNextReprintCursor(statusFilter === 'PRINTED' && batchOffset + records.length < result.total
@@ -690,10 +717,14 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
                               <span className="font-extrabold text-[#0B2545] block text-[11px]">
                                 {pass.police_zone}
                               </span>
-                              <span className="font-bold text-[#8B1A1A] block text-[10.5px]">
-                                {pass.police_sector_number}{' '}
-                                {pass.police_sector_name ? `· ${pass.police_sector_name}` : ''}
-                              </span>
+                              {pass.police_sector_number?.trim() ? (
+                                <span className="font-bold text-[#8B1A1A] block text-[10.5px]">
+                                  {pass.police_sector_number}{' '}
+                                  {pass.police_sector_name ? `· ${pass.police_sector_name}` : ''}
+                                </span>
+                              ) : (
+                                <span className="block text-[10.5px] font-semibold text-amber-800">No sector yet: needed to print the ID card</span>
+                              )}
                               {pass.police_point_name && (
                                 <span className="block text-[10.5px] text-slate-600">Point: {pass.police_point_name}</span>
                               )}
@@ -716,6 +747,8 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
                             className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
                               isCollected
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : pass.police_zone && !pass.police_sector_number?.trim()
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
                                 : pass.police_zone
                                 ? 'bg-rose-50 text-rose-700 border-rose-300'
                                 : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -723,6 +756,8 @@ export const PoliceForcePortal: React.FC<PoliceForcePortalProps> = ({ embeddedTa
                           >
                             {isCollected
                               ? 'Handed Over'
+                              : pass.police_zone && !pass.police_sector_number?.trim()
+                              ? 'Sector pending'
                               : pass.police_zone
                               ? 'Assigned'
                               : 'Pending Zone'}
